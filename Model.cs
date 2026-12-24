@@ -77,6 +77,35 @@ static class Model
         return p;
     }
 
+    public static string VariantName(this XElement project)
+    {
+        var name = project.A("variant");
+        return string.IsNullOrWhiteSpace(name) ? "Основное" : name;
+    }
+
+    public const string ProjectExtension = ".DocGOST2";
+
+    public static bool IsProjectPath(string path) =>
+        path.EndsWith(ProjectExtension, StringComparison.OrdinalIgnoreCase);
+
+    public static string ProjectPath(string path)
+    {
+        if (IsProjectPath(path))
+            return path;
+        if (path.EndsWith(".DocGOST", StringComparison.OrdinalIgnoreCase))
+            return Path.ChangeExtension(path, ProjectExtension);
+        return path + ProjectExtension;
+    }
+
+    public static string AvailableProjectPath(string source)
+    {
+        var target = Path.ChangeExtension(source, ProjectExtension);
+        var stem = Path.ChangeExtension(target, null);
+        for (int n = 2; File.Exists(target) || Directory.Exists(target); n++)
+            target = $"{stem}-{n}{ProjectExtension}";
+        return target;
+    }
+
     public static XElement Read(string path)
     {
         using var fs = File.OpenRead(path);

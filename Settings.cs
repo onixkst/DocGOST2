@@ -35,7 +35,7 @@ partial class Editor
         var name = Input();
         if (!await Dialog("Новое исполнение", Field("Имя копии", name), "Создать", 600, 230) || string.IsNullOrWhiteSpace(name.Text))
             return;
-        if (P.DescendantsAndSelf("Project").Any(x => x.A("variant", "Основное") == name.Text))
+        if (P.DescendantsAndSelf("Project").Any(x => x.VariantName() == name.Text))
             throw new FormatException("Исполнение уже существует");
         w.Snapshot();
         var x = new XElement(P);

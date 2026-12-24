@@ -32,16 +32,58 @@ static class Checks
                 }
         }
 
-        var recoveryDir = Directory.CreateDirectory(Path.Combine(folder, "restore-tests")).FullName;
-        var testPath = Path.Combine(recoveryDir, "demo.DocGOST");
+        var recoveryDir = Directory.CreateDirectory(Path.Combine(folder, "restore-tests", Guid.NewGuid().ToString("N"))).FullName;
+        var testPath = Path.Combine(recoveryDir, "demo.DocGOST2");
+        Check(ProjectPath("Модуль") == "Модуль.DocGOST2", "Default project extension");
+        Check(ProjectPath("Модуль.docGOST") == "Модуль.DocGOST2", "Replace legacy extension");
+        Check(ProjectPath("Модуль.DocGOST2") == "Модуль.DocGOST2", "No duplicate extension");
+        Check(ProjectPath("АБВГ.123456.000") == "АБВГ.123456.000.DocGOST2", "Preserve designation");
         var prefPath = Path.Combine(recoveryDir, "settings-test.xml");
-        Workspace Session()
+        var appDir = Directory.CreateDirectory(Path.Combine(recoveryDir, "app")).FullName;
+        var userDir = Directory.CreateDirectory(Path.Combine(recoveryDir, "user")).FullName;
+        Workspace Session(string app = null)
         {
-            var session = new Workspace { PreferencesFile = prefPath, Preferences = File.Exists(prefPath) ? XElement.Load(prefPath) : new XElement(prefs) };
+            var session = new Workspace(app ?? appDir, userDir) { PreferencesFile = prefPath, Preferences = File.Exists(prefPath) ? XElement.Load(prefPath) : new XElement(prefs) };
             session.Reset(new XElement(p), testPath);
             return session;
         }
+        var variantSession = Session();
+        variantSession.Project.Attribute("variant")?.Remove();
+        var alternate = new XElement("Project", new XAttribute("variant", "0"));
+        variantSession.Project.Child("Variants").Add(alternate);
+        variantSession.Switch(alternate);
+        var main = variantSession.Project.Child("Variants").Elements("Project").Single();
+        Check(main.VariantName() == "Основное" && variantSession.Project.VariantName() == "0", "Main variant button");
+        main.SetAttributeValue("variant", "   ");
+        variantSession.Switch(main);
+        Check(variantSession.Project.VariantName() == "Основное", "Whitespace variant name");
+
+        var legacySession = Session();
+        var legacyPath = Path.Combine(recoveryDir, "previous.DocGOST2");
+        Save(new XElement("Project", new XAttribute("formatVersion", "2")), legacyPath + ".autosave");
+        legacySession.Reset(new XElement(p), legacyPath);
+        Check(legacySession.CanRestore() && legacySession.Recovery == legacyPath + ".autosave", "Find previous recovery location");
         var first = Session();
+        Check(Path.GetDirectoryName(first.Recovery) == appDir, "Recovery beside executable");
+        var other = Session();
+        other.Reset(new XElement(p), Path.Combine(recoveryDir, "other", "demo.DocGOST2"));
+        Check(first.Recovery != other.Recovery, "Same project name in separate folders");
+        other.Reset(new XElement(p), "");
+        Check(other.Recovery == Path.Combine(appDir, "untitled.autosave"), "Untitled beside executable");
+        // Файл вместо каталога имитирует недоступную папку программы.
+        var blocked = Path.Combine(recoveryDir, "blocked");
+        File.WriteAllText(blocked, "");
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var fallback = Session(blocked);
+            fallback.Reset(new XElement(p), "");
+            fallback.Project.SetAttributeValue("example", Guid.NewGuid());
+            fallback.Autosave();
+        }
+        var untitled = Path.Combine(userDir, "untitled.autosave");
+        Check(File.Exists(untitled) && File.Exists(untitled + ".bak"), "Fallback autosave and backup");
+        other.Reset(new XElement(p), "");
+        Check(other.CanRestore() && other.Recovery == untitled, "Recover fallback after restart");
         Check(!first.Autosave(), "Untouched document not autosaved");
         first.Project.SetAttributeValue("example", Guid.NewGuid());
         Check(first.Autosave() && !first.Autosave(), "Autosave only after changes");
@@ -51,14 +93,17 @@ static class Checks
         Check(!Session().CanRestore() && File.Exists(first.Recovery), "Hidden copy retained without repeated prompt");
         restart.Project.SetAttributeValue("example", Guid.NewGuid() + "-new");
         restart.Autosave();
+        Check(File.Exists(first.Recovery + ".bak"), "Backup beside executable");
         var next = Session();
         Check(next.CanRestore(), "Newer copy remains eligible");
         next.Restore();
         Check(next.Dirty && XNode.DeepEquals(next.Project, restart.Project), "Restore exact changes");
         next.FinishSession();
         Check(!Session().CanRestore(), "Normal close suppresses prompt");
-        var xml = Path.Combine(folder, "roundtrip.DocGOST");
+        var xml = Path.Combine(folder, "roundtrip.DocGOST2");
         Save(p, xml);
+        var copyPath = AvailableProjectPath(Path.ChangeExtension(xml, ".DocGOST"));
+        Check(IsProjectPath(copyPath) && !File.Exists(copyPath), "Keep existing converted project");
         Check(XNode.DeepEquals(p, Read(xml)), "XML");
         var path = Directory.GetFiles(Path.Combine(folder, "board"), "*.kicad_pro").Single();
         var scan = Import.Scan(path);
@@ -96,7 +141,7 @@ static class Checks
         foreach (var change in Import.Diff(previous, without).ToList())
             change.Apply();
         Check(previous.Doc(0).Elements("Row").Count(e => e.A("designation").EndsWith("СБ")) == 1, "No duplicate manual assembly drawing");
-        var mappedPath = Path.Combine(folder, "mapped.DocGOST");
+        var mappedPath = Path.Combine(folder, "mapped.DocGOST2");
         Save(mapped, mappedPath);
         Check(XNode.DeepEquals(Read(mappedPath).Element("KiCadBom"), selection), "BOM saved selection");
         selection.SetAttributeValue("componentName", "Value");
@@ -105,7 +150,7 @@ static class Checks
         var remapped = changedMap.Child("Parts").Elements().Single(e => e.A("id") == "C7");
         Check(remapped.A("name") == "1u" && remapped.A("note") == "", "BOM remap empty comment");
         var board = Import.Load(path, new XElement("Profile"), prefs).First();
-        Save(board, Path.Combine(folder, "board.DocGOST"));
+        Save(board, Path.Combine(folder, "board.DocGOST2"));
         Check(board.Element("Parts").Elements().Count() == 32 && board.Element("Parts").Elements().Count(e => e.B("dnp")) == 13, "KiCad 32 / DNP 13");
         var incoming = new XElement(board);
         var changed = incoming.Doc(2).Elements().First(e => e.A("origin") == "FB1-FB12");
@@ -115,7 +160,7 @@ static class Checks
         manual.SetAttributeValue("edited", true);
         var conflict = Import.Diff(board, incoming).Single();
         Check(conflict.Conflict && manual.A("name") != "updated", "Conflict");
-        var old = Path.Combine(folder, "roundtrip.DocGOST");
+        var old = Path.Combine(folder, "roundtrip.DocGOST2");
         Save(board, old, true);
         Check(XNode.DeepEquals(p, Read(old + ".bak")), "backup");
         Save(p, old);
@@ -212,7 +257,7 @@ static class Checks
             File.WriteAllBytes(Path.Combine(folder, "second" + doc + ".pdf"), view.Render());
         }
 
-        Save(second, Path.Combine(folder, "second.DocGOST"));
+        Save(second, Path.Combine(folder, "second.DocGOST2"));
         var t = New();
         var c = t.Config(0);
         c.SetAttributeValue("firstTop", 1);

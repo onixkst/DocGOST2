@@ -3,7 +3,51 @@ class Workspace
     public XElement Project = New(), Preferences;
     public string FileName = "", Saved = "", PreferencesFile;
     public bool Dirty => Saved != Project.ToString(SaveOptions.DisableFormatting);
-    public string Recovery => FileName == "" ? Path.Combine(ProfileDir, "untitled.autosave") : FileName + ".autosave";
+    public string Recovery { get; private set; }
+    readonly string applicationDir;
+    readonly string recoveryDir;
+    string preferredCopy;
+    string fallbackCopy;
+
+    static string CopyName(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return "untitled.autosave";
+
+        // Одноимённые проекты из разных каталогов не должны перезаписывать друг друга.
+        var fullPath = Path.GetFullPath(path);
+        if (OperatingSystem.IsWindows())
+            fullPath = fullPath.ToUpperInvariant();
+        var bytes = System.Text.Encoding.UTF8.GetBytes(fullPath);
+        var hash = System.Security.Cryptography.SHA256.HashData(bytes);
+        var id = Convert.ToHexString(hash, 0, 8);
+        var name = Path.GetFileName(path);
+        if (name.Length > 48)
+            name = Path.GetExtension(path).TrimStart('.');
+        return $"{name}.{id}.autosave";
+    }
+
+    void LocateRecovery()
+    {
+        var name = CopyName(FileName);
+        preferredCopy = Path.Combine(applicationDir, name);
+        fallbackCopy = Path.Combine(recoveryDir, name);
+        var candidates = new List<string> { preferredCopy, fallbackCopy };
+        if (FileName != "")
+            candidates.Add(FileName + ".autosave");
+
+        Recovery = candidates.Where(File.Exists)
+            .OrderByDescending(File.GetLastWriteTimeUtc)
+            .FirstOrDefault() ?? preferredCopy;
+    }
+
+    void SaveCopy(string target)
+    {
+        bool ownFile = target == Recovery && ownedCopy != "" && ownedCopy == CopyId();
+        Save(Project, target, backup: !ownFile);
+        Recovery = target;
+    }
+
     public static string ProfileDir => Directory.CreateDirectory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DocGOST")).FullName;
 
     string ownedCopy = "";
@@ -60,7 +104,14 @@ class Workspace
         if (state == Saved || state == lastAutosaved)
             return false;
         // Keep a previous session's recovery file until this session has its own.
-        Save(Project, Recovery, backup: ownedCopy == "" || ownedCopy != CopyId());
+        try
+        {
+            SaveCopy(preferredCopy);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+        {
+            SaveCopy(fallbackCopy);
+        }
         ownedCopy = CopyId();
         PendingCopy = null;
         lastAutosaved = state;
@@ -80,8 +131,12 @@ class Workspace
     }
 
     public string InitWarning = "";
-    public Workspace()
+    public Workspace() : this(AppContext.BaseDirectory, ProfileDir) { }
+
+    internal Workspace(string applicationDir, string recoveryDir)
     {
+        this.applicationDir = applicationDir;
+        this.recoveryDir = recoveryDir;
         var dir = AppContext.BaseDirectory;
         PreferencesFile = Path.Combine(dir, "settings.xml");
         var fallback = Path.Combine(ProfileDir, "settings.xml");
@@ -168,6 +223,7 @@ class Workspace
         FinishSession();
         Project = x;
         FileName = path;
+        LocateRecovery();
         Saved = x.ToString(SaveOptions.DisableFormatting);
         undo.Clear();
         redo.Clear();
@@ -198,11 +254,21 @@ class Workspace
         var old = Recovery;
         Save(Project, path, true);
         if (ownedCopy != "" && ownedCopy == CopyId() && !string.Equals(old, path, StringComparison.OrdinalIgnoreCase))
-            File.Delete(old);
+        {
+            try
+            {
+                File.Delete(old);
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                // Проект уже сохранён. Автокопия из защищённой папки останется на диске.
+            }
+        }
         ownedCopy = "";
         lastAutosaved = null;
         PendingCopy = null;
         FileName = path;
+        LocateRecovery();
         Saved = Project.ToString(SaveOptions.DisableFormatting);
     }
 

@@ -64,7 +64,7 @@ partial class Editor
         opening = true;
         try
         {
-            var file = await Pick("Проект DocGOST2", "*.DocGOST", "*.docGOST", "*.autosave");
+            var file = await Pick("Проект DocGOST2", "*" + ProjectExtension, "*.docgost2", "*.DocGOST", "*.docGOST", "*.docgost", "*.autosave", "*.autosave.bak");
             if (file != null && await Leave())
                 await OpenPath(file);
         }
@@ -88,7 +88,7 @@ partial class Editor
         });
         if (legacy)
         {
-            if (!await Ask("Создать рядом отдельную XML-копию? Исходный проект останется без изменений.", "Создать копию"))
+            if (!await Ask("Создать рядом копию проекта с расширением .DocGOST2? Исходный проект останется без изменений.", "Создать копию"))
             {
                 status.Text = "Открытие отменено";
                 return;
@@ -97,18 +97,16 @@ partial class Editor
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
             }, DispatcherPriority.Background);
-            var stem = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), Path.GetFileNameWithoutExtension(file));
             file = await Task.Run(() =>
             {
-                var target = stem + ".v2.DocGOST";
-                for (int n = 2; File.Exists(target); n++)
-                    target = stem + ".v2-" + n + ".DocGOST";
+                var target = AvailableProjectPath(file);
                 Save(project, target, createOnly: true);
                 return target;
             });
         }
 
-        bool recoveryFile = file.EndsWith(".autosave", StringComparison.OrdinalIgnoreCase);
+        bool recoveryFile = file.EndsWith(".autosave", StringComparison.OrdinalIgnoreCase)
+            || file.EndsWith(".autosave.bak", StringComparison.OrdinalIgnoreCase);
         w.Reset(project, recoveryFile ? "" : file);
         if (recoveryFile)
             w.Saved = "";
@@ -130,13 +128,27 @@ partial class Editor
     async Task Write(bool change)
     {
         var target = w.FileName;
-        if (change || string.IsNullOrEmpty(target))
+        if (change || !IsProjectPath(target))
         {
-            var suggestedName = string.IsNullOrEmpty(target) ? "Проект.DocGOST" : Path.GetFileName(target);
-            target = await Destination(suggestedName, "DocGOST");
+            var suggestedName = "Проект" + ProjectExtension;
+            if (!string.IsNullOrEmpty(target))
+            {
+                var suggestedPath = IsProjectPath(target) ? target : AvailableProjectPath(target);
+                suggestedName = Path.GetFileName(suggestedPath);
+            }
+
+            var selected = await Destination(suggestedName, ProjectExtension.TrimStart('.'));
+            if (selected == null)
+                return;
+
+            target = ProjectPath(selected);
+            // Диалог проверяет перезапись только для имени, введённого пользователем.
+            if (target != selected && File.Exists(target))
+            {
+                if (!await Ask($"Файл «{target}» уже существует. Заменить его?", "Заменить"))
+                    return;
+            }
         }
-        if (target == null)
-            return;
         w.Write(target);
         recoveryBanner.IsVisible = false;
         Title = $"DocGOST2 {ProductVersion}   /   " + target;
@@ -252,14 +264,14 @@ partial class Editor
                 Import.SetBoardType(imported, cfg.Element("IsPcbMultilayer")?.Value);
             }
 
-        var incoming = projects.FirstOrDefault(e => e.A("variant") == P.A("variant", "Основное")) ?? projects.First();
+        var incoming = projects.FirstOrDefault(e => e.VariantName() == P.VariantName()) ?? projects.First();
         var mode = Select(["Обновить текущее исполнение", "Создать новый проект"], P.Element("Parts") != null ? 0 : 1);
         var diff = Import.Diff(P, incoming).ToArray();
         var box = Stack(Label("Исполнений: " + projects.Count + "     Компонентов: " + incoming.Child("Parts").Elements().Count() + "     Изменений: " + diff.Length), mode, Label("При обновлении отметьте нужные изменения. Строки с ручными правками по умолчанию исключены."));
         var checks = diff.Select(d => Check((d.Conflict ? "Конфликт   " : "") + d.Description, !d.Conflict)).ToArray();
         foreach (var check in checks)
             box.Children.Add(check);
-        if (!await Dialog("Импорт • " + incoming.A("variant"), box, "Импортировать", 840, 670))
+        if (!await Dialog("Импорт • " + incoming.VariantName(), box, "Импортировать", 840, 670))
             return;
         if (mode.SelectedIndex == 0 && P.Element("Parts") == null && P.Descendants("Row").Any() && !await Ask("В проекте отсутствуют идентификаторы импорта. Будут добавлены новые строки. Возможны дубликаты."))
             return;
@@ -360,7 +372,7 @@ partial class Editor
                 var data = layout.Render();
                 files.Add((Names[j], data));
                 warnings.AddRange(layout.Warnings.Distinct().Select(t => Names[j] + " • " + t));
-                var name = template.Replace("{номер}", Code(layout.G("2"))).Replace("{тип}", Names[j]).Replace("{название}", layout.G("1a")).Replace("{исполнение}", snapshot.A("variant", "Основное"));
+                var name = template.Replace("{номер}", Code(layout.G("2"))).Replace("{тип}", Names[j]).Replace("{название}", layout.G("1a")).Replace("{исполнение}", snapshot.VariantName());
                 if (exportMode != 1 && !outputs.TryAdd(Clean(name) + ".pdf", data))
                     throw new FormatException("Имена файлов совпадают. Добавьте {тип}.");
             }
@@ -368,7 +380,7 @@ partial class Editor
             if (files.Count == 0)
                 throw new InvalidDataException("Выберите документы для экспорта");
             if (exportMode != 0)
-                outputs.Add("Комплект " + Clean(snapshot.A("variant", "Основное")) + ".pdf", Layout.Combine(files));
+                outputs.Add("Комплект " + Clean(snapshot.VariantName()) + ".pdf", Layout.Combine(files));
         });
         status.Text = "PDF сформированы";
         if (warnings.Count > 0 && !await Dialog("Предупреждения", Label(string.Join("\n", warnings.Distinct())), "Продолжить", 710, 440))

@@ -11,9 +11,11 @@ class Program : Application
         {
             if (args.Length == 3 && args[0] == "convert")
             {
-                if (File.Exists(args[2]))
-                    throw new IOException("Файл назначения существует");
-                Save(Legacy(args[1]), args[2]);
+                var source = args[1];
+                var isProject = IsProjectPath(source) || source.EndsWith(".DocGOST", StringComparison.OrdinalIgnoreCase);
+                var data = isProject ? Read(source) : Legacy(source);
+                var target = data.Name.LocalName == "Project" ? ProjectPath(args[2]) : args[2];
+                Save(data, target, createOnly: true);
                 return 0;
             }
 
