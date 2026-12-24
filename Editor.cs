@@ -341,9 +341,9 @@ partial class Editor : Window
             Add(Async("Примечания", Notes));
         Add(new Separator());
         Add(Label("ИСПОЛНЕНИЕ", 12));
-        Add(Label(P.A("variant", "Основное"), 16));
+        Add(Label(P.VariantName(), 16));
         foreach (var v in P.Element("Variants")?.Elements("Project").ToList() ?? [])
-            Add(Button(v.A("variant"), () =>
+            Add(Button(v.VariantName(), () =>
             {
                 w.Snapshot();
                 w.Switch(v);
