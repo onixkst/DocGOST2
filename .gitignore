@@ -259,3 +259,46 @@ paket-files/
 # Python Tools for Visual Studio (PTVS)
 __pycache__/
 *.pyc
+
+# ==========================================
+# DocGOST2
+# ==========================================
+
+# Пользовательские настройки
+settings.xml
+settings.sGOST
+desDescr.ddGOST
+
+# Резервные копии и автосохранение
+*.autosave
+*.bak
+
+# Временные файлы Avalonia
+.avalonia-build-tasks/
+
+# Локальные сборки и публикации
+dist/
+dist*/
+release-*/
+publish/
+artifacts/
+
+# Локальные инструменты .NET и NuGet
+.sdk/
+.home/
+.packages/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Системные файлы
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Локальные шрифты
+Fonts/*.ttf
+Fonts/*.TTF
+Fonts/*.otf
