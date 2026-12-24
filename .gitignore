@@ -282,6 +282,8 @@ dist*/
 release-*/
 publish/
 artifacts/
+bin/
+obj/
 
 # Локальные инструменты .NET и NuGet
 .sdk/
