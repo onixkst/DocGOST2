@@ -63,11 +63,11 @@ partial class Editor
                 var supplier = optionsDlg.GetVisualDescendants().OfType<CheckBox>().Single();
                 if (!second)
                 {
-                    numbers[0].Text = "АБВГ.468361.003";
-                    numbers[1].Text = "ЯМУИ.758724.001";
+                    numbers[0].Text = "АБВГ.123456.000";
+                    numbers[1].Text = "АБВГ.123456.001";
                     supplier.IsChecked = true;
                 }
-                else if (numbers[0].Text != "АБВГ.468361.003" || numbers[1].Text != "ЯМУИ.758724.001" || supplier.IsChecked != true)
+                else if (numbers[0].Text != "АБВГ.123456.000" || numbers[1].Text != "АБВГ.123456.001" || supplier.IsChecked != true)
                     throw new Exception("Options not restored");
                 await Task.Delay(100);
                 Capture(optionsDlg, "numbers.png");

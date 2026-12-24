@@ -21,7 +21,7 @@ partial class Editor
             var text = Input(saved.A(key), 330);
             text.Tag = key;
             string manual = text.Text;
-            text.Watermark = key == "number" ? "АБВГ.468361.003" : "АБВГ.758724.001";
+            text.Watermark = key == "number" ? "АБВГ.123456.000" : "АБВГ.123456.001";
             void Update()
             {
                 if (!text.IsReadOnly)
