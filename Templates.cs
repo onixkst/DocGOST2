@@ -37,11 +37,18 @@ static class Templates
         return pattern;
     }
 
-    public static string Material(XElement prefs, string kind, string material, string thickness, bool? clad = null)
+    public static string Material(XElement prefs, string kind, string material, string thickness, Cladding? clad = null)
     {
         var pattern = Pattern(prefs, kind);
-        if (kind == "Ядро" && clad == true && pattern == Materials[kind])
-            pattern = "Стеклотекстолит фольгированный {материал} {толщина}";
+        if (kind == "Ядро" && pattern == Materials[kind])
+        {
+            pattern = clad switch
+            {
+                Cladding.Top or Cladding.Bottom => "Стеклотекстолит односторонне фольгированный {материал} {толщина}",
+                Cladding.Both => "Стеклотекстолит двусторонне фольгированный {материал} {толщина}",
+                _ => pattern
+            };
+        }
         var value = pattern.Replace("{материал}", material).Replace("{толщина}", thickness);
         return Regex.Replace(value.Trim(), @"\s+", " ");
     }

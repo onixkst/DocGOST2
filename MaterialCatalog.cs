@@ -1,8 +1,16 @@
 using Map = System.Collections.Generic.Dictionary<string, string>;
 
+enum Cladding
+{
+    Both = 1,
+    None,
+    Top,
+    Bottom
+}
+
 sealed record MaterialEntry(string Id, string Kind, decimal Mm, string Name, string Standard)
 {
-    public bool? Clad
+    public int? CopperSides
     {
         get; init;
     }
@@ -13,48 +21,79 @@ sealed record MaterialEntry(string Id, string Kind, decimal Mm, string Name, str
     public XElement Xml() => new XElement("Material",
         new XAttribute("id", Id), new XAttribute("kind", Kind), new XAttribute("mm", Mm),
         new XAttribute("name", Name), new XAttribute("standard", Standard),
-        Kind == "Ядро" ? new XAttribute("clad", Clad?.ToString().ToLowerInvariant() ?? "unknown") : null);
+        Kind == "Ядро" ? new XAttribute("clad", CopperSides switch
+        {
+            0 => "false",
+            1 => "single",
+            2 => "true",
+            _ => "unknown"
+        }) : null);
 
     public static MaterialEntry FromXml(XElement item)
     {
         string id = item.A("id").Trim();
         string kind = item.A("kind").Trim();
-        bool? clad = null;
+        int? sides = null;
         if (kind == "Ядро")
         {
-            if (bool.TryParse(item.A("clad"), out var value))
-                clad = value;
+            if (item.A("clad") == "single")
+                sides = 1;
+            else if (bool.TryParse(item.A("clad"), out var value))
+                sides = value ? 2 : 0;
             else if (item.Attribute("clad") == null && (id.StartsWith("l135-") || id.StartsWith("sf235-")))
-                clad = true;
+                sides = 2;
         }
         return new MaterialEntry(id, kind, MaterialCatalog.Millimeters(item.A("mm")),
             item.A("name").Trim(), item.A("standard").Trim())
         {
-            Clad = clad
+            CopperSides = sides
         };
     }
 }
 
 sealed record BoardLayer(string Key, string Kind, string Material, string Thickness)
 {
-    public bool? Clad
+    public Cladding? Clad
     {
         get; init;
     }
     public decimal Mm => MaterialCatalog.Millimeters(Thickness);
     public bool Compatible(MaterialEntry item) =>
-        item.Kind == Kind && (Clad == null || item.Clad == null || Clad == item.Clad);
+        item.Kind == Kind && (Clad == null || item.CopperSides == null || item.CopperSides == CopperSides);
 
-    public bool? SavedCladding(XElement options)
+    int CopperSides => Clad switch
+    {
+        Cladding.None => 0,
+        Cladding.Both => 2,
+        _ => 1
+    };
+
+    public Cladding? SavedCladding(XElement options)
     {
         var core = options?.Elements("Core").FirstOrDefault(e => e.A("key") == Key && e.A("source") == Signature);
-        return bool.TryParse(core.A("clad"), out var answer) ? answer : null;
+        var value = core.A("clad");
+        if (bool.TryParse(value, out var answer))
+            return answer ? Cladding.Both : Cladding.None;
+        return value switch
+        {
+            "top" => Cladding.Top,
+            "bottom" => Cladding.Bottom,
+            _ => null
+        };
     }
 
-    public void SetCladding(XElement options, bool clad)
+    public void SetCladding(XElement options, Cladding clad)
     {
+        string value = clad switch
+        {
+            Cladding.Both => "true",
+            Cladding.None => "false",
+            Cladding.Top => "top",
+            Cladding.Bottom => "bottom",
+            _ => throw new ArgumentOutOfRangeException(nameof(clad))
+        };
         options.Add(new XElement("Core", new XAttribute("key", Key),
-            new XAttribute("source", Signature), new XAttribute("clad", clad)));
+            new XAttribute("source", Signature), new XAttribute("clad", value)));
     }
 
     public string Signature => Mm > 0
@@ -135,7 +174,7 @@ static class MaterialCatalog
         foreach (var row in root.Elements())
         {
             var entry = MaterialEntry.FromXml(row);
-            if (row.Attribute("clad") != null && row.A("clad") != "unknown" && !bool.TryParse(row.A("clad"), out _))
+            if (row.Attribute("clad") != null && row.A("clad") is not ("unknown" or "single") && !bool.TryParse(row.A("clad"), out _))
                 throw new InvalidDataException("Проверьте признак фольгирования.");
             if (row.Name != "Material" || !Templates.Materials.ContainsKey(entry.Kind) ||
                 entry.Mm <= 0 || entry.Name == "" || entry.Id is "" or "template" ||
@@ -203,15 +242,17 @@ static class MaterialCatalog
         for (int i = 0; i < stack.Count; i++)
         {
             var core = stack[i];
-            if (core.Kind != "Ядро" || core.SavedCladding(options) is not bool clad)
+            if (core.Kind != "Ядро" || core.SavedCladding(options) is not Cladding clad)
                 continue;
 
             foreach (int side in new[] { -1, 1 })
             {
+                var face = side < 0 ? Cladding.Top : Cladding.Bottom;
+                bool covered = clad == Cladding.Both || clad == face;
                 int neighbor = i + side;
                 if (neighbor >= 0 && neighbor < stack.Count && stack[neighbor].Kind == "Фольга")
                 {
-                    if (clad)
+                    if (covered)
                         included.Add(stack[neighbor].Key);
                     continue;
                 }
@@ -219,12 +260,12 @@ static class MaterialCatalog
                 // Если толщина не задана, материал можно выбрать вручную.
                 if (data.GetValueOrDefault("_copperCount") == "1")
                 {
-                    if (side > 0 || stack.Any(l => l.Kind == "Фольга"))
+                    if (clad != Cladding.None || side > 0 || stack.Any(l => l.Kind == "Фольга"))
                         continue;
                 }
                 int boundary = side < 0 ? i : i + 1;
                 missing[boundary] = new BoardLayer("foil-" + boundary, "Фольга", "", "");
-                if (clad)
+                if (covered)
                     included.Add(missing[boundary].Key);
             }
         }

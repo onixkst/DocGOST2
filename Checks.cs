@@ -65,7 +65,7 @@ static class Checks
                 data["_size" + key] = types[i] == "Фольга" ? "35 мкм" : "0,8 мм";
             }
         }
-        XElement Choices(params bool[] answers)
+        XElement Choices(params Cladding[] answers)
         {
             var options = new XElement("ImportOptions");
             int i = 0;
@@ -77,9 +77,18 @@ static class Checks
             .Where(l => l.Kind == "Фольга").Select(l => l.Key).ToArray();
 
         StackLayers("Фольга", "Ядро", "Фольга");
-        check(Foil(Choices(true)).Length == 0 && Foil(Choices(false)).Length == 2, "Two-sided copper accounting");
+        check(Foil(Choices(Cladding.Both)).Length == 0 && Foil(Choices(Cladding.None)).Length == 2, "Two-sided copper accounting");
         check(Foil(null).Length == 2, "No automatic changes to old imports");
-        var chosen = Choices(true);
+        check(Foil(Choices(Cladding.Top)).SequenceEqual(["layer3"]), "Top cladding keeps bottom foil");
+        check(Foil(Choices(Cladding.Bottom)).SequenceEqual(["layer1"]), "Bottom cladding keeps top foil");
+        var single = new MaterialEntry("one", "Ядро", 0.8m, "FR4", "") { CopperSides = 1 };
+        var layer = MaterialCatalog.BillLayers(data, Choices(Cladding.Top)).Single(l => l.Kind == "Ядро");
+        check(layer.Compatible(MaterialEntry.FromXml(single.Xml())) &&
+            !layer.Compatible(single with
+            {
+                CopperSides = 2
+            }), "Single-sided catalog match");
+        var chosen = Choices(Cladding.Both);
         var saved = New();
         saved.Add(new XElement(chosen));
         string path = Path.Combine(folder, "clad.DocGOST2");
@@ -88,17 +97,19 @@ static class Checks
         data["_sizelayer2"] = "1.5 мм";
         check(Foil(chosen).Length == 2, "Recheck changed core");
         StackLayers("Фольга", "Препрег", "Фольга", "Ядро", "Фольга", "Препрег", "Фольга");
-        check(Foil(Choices(true)).SequenceEqual(["layer1", "layer7"]), "Keep external copper");
+        check(Foil(Choices(Cladding.Both)).SequenceEqual(["layer1", "layer7"]), "Keep external copper");
         StackLayers("Фольга", "Ядро", "Фольга", "Препрег", "Фольга", "Ядро", "Фольга");
-        check(Foil(Choices(true, false)).SequenceEqual(["layer5", "layer7"]), "Mixed cladding");
+        check(Foil(Choices(Cladding.Both, Cladding.None)).SequenceEqual(["layer5", "layer7"]), "Mixed cladding");
+        check(Foil(Choices(Cladding.Top, Cladding.Bottom)).SequenceEqual(["layer3", "layer5"]), "Independent core faces");
         StackLayers("Ядро");
-        check(Foil(Choices(false)).Length == 2 && Foil(Choices(true)).Length == 0, "Unspecified copper thickness");
+        check(Foil(Choices(Cladding.Bottom)).Length == 1, "Missing upper foil thickness");
+        check(Foil(Choices(Cladding.None)).Length == 2 && Foil(Choices(Cladding.Both)).Length == 0, "Unspecified copper thickness");
         data["_copperCount"] = "1";
-        check(Foil(Choices(false)).Length == 1, "Single-sided foil");
+        check(Foil(Choices(Cladding.None)).Length == 1, "Single-sided foil");
         data.Clear();
         data["_hasBoard"] = "true";
         var manual = new XElement("ImportOptions");
-        MaterialCatalog.UnspecifiedCore.SetCladding(manual, false);
+        MaterialCatalog.UnspecifiedCore.SetCladding(manual, Cladding.None);
         check(Foil(manual).Length == 2 && Foil(null).Length == 0, "Missing stack");
         var altium = Path.Combine(folder, "foil.PrjPcb");
         File.WriteAllText(altium, "[Document1]\nDocumentPath=foil.PcbDoc\n[Document2]\nDocumentPath=sample.SchDoc\n");
@@ -106,10 +117,10 @@ static class Checks
             "|V9_STACK_LAYER1_COPTHICK=35um|V9_STACK_LAYER1_DIELTYPE=2|V9_STACK_LAYER2_COPTHICK=18um|V9_STACK_LAYER2_DIELTYPE=1|V9_STACK_LAYER3_COPTHICK=18um|V9_STACK_LAYER3_DIELTYPE=2|V9_STACK_LAYER4_COPTHICK=35um|");
         var source = Import.Scan(altium);
         data = source.Variables;
-        var board = Import.Build(source, new XElement("Profile"), prefs, null, Choices(true)).First();
+        var board = Import.Build(source, new XElement("Profile"), prefs, null, Choices(Cladding.Both)).First();
         var copper = board.Doc(1).Elements("Row").Single(r => r.A("name").StartsWith("Фольга"));
         check(copper.N("quantity") == 2 && copper.A("name").Contains("035"), "Altium adjacent foils only");
-        var plain = Import.Build(source, new XElement("Profile"), prefs, null, Choices(false)).First();
+        var plain = Import.Build(source, new XElement("Profile"), prefs, null, Choices(Cladding.None)).First();
         foreach (var change in Import.Diff(plain, board).ToList())
             change.Apply();
         check(!Import.Diff(plain, board).Any(), "Reimport without duplicate copper");

@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>2.2.2</Version>
+    <Version>2.2.3</Version>
     <Authors>onixkst</Authors>
     <Company>$(Authors)</Company>
     <ForkUrl>https://github.com/onixkst/DocGOST2</ForkUrl>

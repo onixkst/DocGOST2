@@ -63,7 +63,7 @@ partial class Editor
         var selection = ChooseMaterials(source, prefs, options);
         await Task.Delay(350);
         var question = OwnedWindows.Single();
-        question.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = 2;
+        question.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = (int)Cladding.Bottom;
         await Task.Delay(150);
         Capture(question, "cladding.png");
         Press(question, "Далее");
@@ -83,7 +83,7 @@ partial class Editor
         var repeat = ChooseMaterials(source, prefs, new XElement("ImportOptions", options.Attributes()));
         await Task.Delay(300);
         var repeatedQuestion = OwnedWindows.Single();
-        if (repeatedQuestion.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex != 2)
+        if (repeatedQuestion.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex != (int)Cladding.Bottom)
             throw new Exception("Cladding choice not restored");
         Press(repeatedQuestion, "Далее");
         await Task.Delay(350);

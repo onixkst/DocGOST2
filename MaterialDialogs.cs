@@ -9,11 +9,12 @@ partial class Editor
         {
             var kinds = Templates.Materials.Keys.ToArray();
             var kind = Select(kinds.Select(Templates.MaterialType).ToArray(), Array.IndexOf(kinds, old?.Kind));
-            var clad = Select(["Не указано", "С фольгой", "Без фольги"], old?.Clad switch
+            var clad = Select(["Не указано", "Двустороннее", "Без фольги", "Одностороннее"], old?.CopperSides switch
             {
-                true => 1,
-                false => 2,
-                null => 0
+                2 => 1,
+                0 => 2,
+                1 => 3,
+                _ => 0
             });
             var cladding = Field("Фольгирование", clad);
             cladding.IsVisible = kind.SelectedIndex == 0;
@@ -41,7 +42,12 @@ partial class Editor
                 if (item.Kind == "Ядро" && clad.SelectedIndex != 0)
                     item = item with
                     {
-                        Clad = clad.SelectedIndex == 1
+                        CopperSides = clad.SelectedIndex switch
+                        {
+                            1 => 2,
+                            2 => 0,
+                            _ => 1
+                        }
                     };
                 if (mm <= 0 || item.Name == "")
                     message.Text = "Укажите положительную толщину и наименование.";
@@ -138,26 +144,28 @@ partial class Editor
         if (cores.Count == 0)
             return true;
 
-        var box = Stack(Label("Стеклотекстолит уже включает медную фольгу?", 17),
-            Label("Если да, медь на его сторонах отдельно в спецификацию ПП не попадёт. Остальные слои фольги сохранятся.", 14));
+        var box = Stack(Label("Фольгирование стеклотекстолита", 17),
+            Label("Верх — к лицевой стороне платы (Top), низ — к обратной (Bottom). Фольга на выбранной стороне уже входит в материал.", 14));
         box.MaxWidth = 625;
         var choices = new List<(BoardLayer core, ComboBox pick)>();
         foreach (var core in cores)
         {
             var previous = core.SavedCladding(saved);
-            var items = new List<string> { "Выберите вариант", "Да, фольга входит в стеклотекстолит", "Нет, учитывать фольгу отдельно" };
+            var items = new List<string>
+            {
+                "Выберите вариант",
+                "Двустороннее — фольга с обеих сторон",
+                "Без фольги — учитывать медь отдельно",
+                "Одностороннее — фольга сверху (Top)",
+                "Одностороннее — фольга снизу (Bottom)"
+            };
             string title = $"Слой {core.Key[5..]}   {core.Material}   {core.Thickness}";
             if (missing)
             {
                 title = "В САПР нет описания слоёв. Можно задать один лист стеклотекстолита вручную.";
                 items.Add("Не добавлять материалы автоматически");
             }
-            var pick = Select(items.ToArray(), previous switch
-            {
-                true => 1,
-                false => 2,
-                null => 0
-            });
+            var pick = Select(items.ToArray(), (int?)previous ?? 0);
             pick.Width = 580;
             box.Children.Add(Stack(new Separator(), Label(title), pick));
             choices.Add((core, pick));
@@ -180,8 +188,8 @@ partial class Editor
             }
             options.Elements("Core").Remove();
             foreach (var (core, pick) in choices)
-                if (pick.SelectedIndex != 3)
-                    core.SetCladding(options, pick.SelectedIndex == 1);
+                if (pick.SelectedIndex <= (int)Cladding.Bottom)
+                    core.SetCladding(options, (Cladding)pick.SelectedIndex);
             return true;
         }
 
