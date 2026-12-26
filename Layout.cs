@@ -34,7 +34,11 @@ sealed class Layout : IDisposable
     double Size(string key, double d = 3.5) => Num(font.Element(key)?.Value, d);
     double text => Size("TableText");
 
-    public Layout(XElement project, int index)
+    public const int MaxTransfer = 15;
+    internal double NameWidth => widths[4];
+    internal double DesignationWidth => widths[3];
+
+    public Layout(XElement project, int index, double nameExtra = 0)
     {
         p = project;
         i = index;
@@ -71,6 +75,12 @@ sealed class Layout : IDisposable
         var sum = widths.Sum();
         for (int k = 0; k < widths.Length; k++)
             widths[k] *= body / sum;
+        if (i < 2)
+        {
+            double transfer = Math.Clamp(nameExtra, 0, MaxTransfer);
+            widths[3] -= transfer;
+            widths[4] += transfer;
+        }
         split = c.A("wrap", s.Element("WrapMode")?.Value) == "NextRow";
         if (Requested > 0 && Requested < 8)
             Warnings.Add("Высота меньше 8 мм");
@@ -163,6 +173,23 @@ sealed class Layout : IDisposable
         if (row.A("designator") != "" || row.A("quantity") != "")
             return false;
         return !string.IsNullOrWhiteSpace(row.A("name"));
+    }
+
+    public IEnumerable<string> NameWarnings()
+    {
+        if (i >= 2 || split)
+            yield break;
+
+        int number = 0;
+        foreach (var row in p.Doc(i).Elements("Row"))
+        {
+            number++;
+            string name = row.A("name");
+            int count = Wrap(name, NameWidth, text).Length;
+            if (count < 3)
+                continue;
+            yield return $"{Names[i]} · строка {number} · строк текста: {count} — {name}";
+        }
     }
 
     public void Plan()

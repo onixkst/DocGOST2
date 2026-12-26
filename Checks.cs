@@ -6,9 +6,17 @@ static class Checks
         var choices = new XElement(options);
         var core = new MaterialEntry("a", "Ядро", 0.8m, "Пробное ядро", "ТУ тест");
         var foil = new MaterialEntry("b", "Фольга", 0.035m, "Медь", "ГОСТ тест");
-        var other = core with { Id = "c", Name = "Второе ядро" };
+        var other = core with
+        {
+            Id = "c",
+            Name = "Второе ядро"
+        };
         var catalog = local.Child("MaterialCatalog");
-        catalog.Add(core.Xml(), foil.Xml(), (core with { Id = "d", Kind = "Препрег" }).Xml());
+        catalog.Add(core.Xml(), foil.Xml(), (core with
+        {
+            Id = "d",
+            Kind = "Препрег"
+        }).Xml());
         check(MaterialCatalog.Millimeters("35 мкм") == 0.035m && MaterialCatalog.Millimeters("0,8 мм") == 0.8m &&
             MaterialCatalog.Millimeters("31.496mil") == 0.8m && MaterialCatalog.Millimeters("не задано") == 0, "Catalog units");
         var profile = new XElement("Profile");
@@ -21,8 +29,14 @@ static class Checks
         var layer = MaterialCatalog.Layers(source.Variables).Single(l => l.Kind == "Ядро");
         layer.Remember(choices, "c");
         check(Pcb().Elements().Any(r => r.A("name") == other.Caption), "Manual selection");
-        check((layer with { Thickness = "800 мкм" }).Selection(choices) == "c", "Remember equivalent thickness");
-        check((layer with { Thickness = "0.9 мм" }).Selection(choices) == "", "Invalidate changed layer");
+        check((layer with
+        {
+            Thickness = "800 мкм"
+        }).Selection(choices) == "c", "Remember equivalent thickness");
+        check((layer with
+        {
+            Thickness = "0.9 мм"
+        }).Selection(choices) == "", "Invalidate changed layer");
         var copper = MaterialCatalog.Layers(source.Variables).Single(l => l.Kind == "Фольга");
         copper.Remember(choices, "template");
         check(!Pcb().Elements().Any(r => r.A("name") == foil.Caption), "Explicit fallback");
@@ -32,6 +46,56 @@ static class Checks
         catalog.Elements().Single(e => e.A("id") == "c").Remove();
         var board = Import.Load(altium, profile, local).First().Doc(1);
         check(board.Elements().Any(r => r.A("name") == core.Caption) && board.Elements().Any(r => r.A("name") == foil.Caption), "Altium mil and um");
+    }
+
+    static void Check221(string folder, Action<bool, string> check)
+    {
+        var defaults = MaterialCatalog.ImportFile(MaterialCatalog.DefaultPath);
+        check(defaults.Count == 31 && defaults.All(e => e.Standard != ""), "Default catalog");
+        var prefs = new XElement("Preferences");
+        var local = new MaterialEntry("local", "Ядро", 1.2m, "Пример", "ТУ");
+        prefs.Child("MaterialCatalog").Add(local.Xml());
+        MaterialCatalog.Initialize(prefs);
+        var entries = MaterialCatalog.Read(prefs);
+        check(entries.Count == 32 && entries.First() == local, "Preserve custom materials");
+        prefs.Element("MaterialCatalog").RemoveNodes();
+        MaterialCatalog.Initialize(prefs);
+        check(!MaterialCatalog.Read(prefs).Any(), "Keep intentionally empty catalog");
+        string path = Path.Combine(folder, "materials-test.xml");
+        Save(MaterialCatalog.Export(entries), path);
+        var copy = MaterialCatalog.ImportFile(path);
+        check(entries.SequenceEqual(copy) && MaterialCatalog.Merge(copy, defaults) == 0, "Catalog round trip and deduplication");
+        Save(MaterialCatalog.Export([local, local]), path);
+        try
+        {
+            MaterialCatalog.ImportFile(path);
+            throw new Exception("Duplicate catalog ID accepted");
+        }
+        catch (InvalidDataException)
+        {
+            check(true, "Reject damaged catalog");
+        }
+        foreach (int i in new[] { 0, 1 })
+        {
+            var project = New();
+            var row = new XElement("Row", new XAttribute("name", "Первая\nВторая\nТретья"));
+            project.Doc(i).Add(row);
+            using var normal = new Layout(project, i);
+            using var wider = new Layout(project, i, 7.5);
+            check(normal.NameWidth == 63 && normal.DesignationWidth == 70 &&
+                wider.NameWidth == 70.5 && wider.DesignationWidth == 62.5, "Specification widths " + i);
+            check(normal.NameWarnings().Single().Contains("строка 1"), "Three-line warning " + i);
+            row.SetAttributeValue("name", "Стеклотекстолит фольгированный FR-4-35-1.2 ТУ12312131212");
+            check(normal.NameWarnings().Any() == (normal.Wrap(row.A("name"), 63, 3.5).Length >= 3), "Automatic wrapping " + i);
+            wider.Plan();
+            check(wider.Render().Length > 0, "Wider PDF " + i);
+            row.SetAttributeValue("name", "Раз\nДва");
+            check(!normal.NameWarnings().Any(), "No warning on two lines " + i);
+            project.Config(i).SetAttributeValue("wrap", "NextRow");
+            row.SetAttributeValue("name", "Раз\nДва\nТри");
+            using var split = new Layout(project, i);
+            check(!split.NameWarnings().Any(), "Next row wrap " + i);
+        }
     }
 
     static void Check22(string folder, XElement prefs, string altium, XElement options, Action<bool, string> check)
@@ -307,6 +371,7 @@ static class Checks
         File.WriteAllText(Path.Combine(folder, "sample.SchDoc"), "|RECORD=1|CURRENTPARTID=1|RECORD=34|TEXT=R1|NAME=Designator|RECORD=41|TEXT=10k|NAME=Comment|");
         var variants = Import.Load(ad, new XElement("Profile"), prefs);
         Check(variants.Count == 2 && variants[0].Doc(2).HasElements && !variants[1].Doc(2).HasElements, "Altium synthetic");
+        Check221(folder, Check);
         Check22(folder, prefs, ad, importOptions, Check);
         var exact = New();
         for (int j = 0; j < 52; j++)

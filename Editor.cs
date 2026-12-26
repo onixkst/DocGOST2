@@ -148,6 +148,14 @@ partial class Editor : Window
         await Dialog("Операция остановлена", Stack(Label(code + "    " + e.Message, 16), new Expander { Header = "Подробности", Content = new SelectableTextBlock { Text = e.ToString(), MaxWidth = 600, TextWrapping = TextWrapping.Wrap } }), "Закрыть", 650, 370, false);
     }
 
+    Window ActiveDialog()
+    {
+        Window owner = this;
+        while (owner.OwnedWindows.OfType<Window>().LastOrDefault(window => window.IsVisible) is Window child)
+            owner = child;
+        return owner;
+    }
+
     async Task<bool> Dialog(string title, Control content, string ok = "Применить", int width = 650, int height = 640, bool cancel = true, Func<bool> validate = null)
     {
         var dlg = new Window
@@ -186,10 +194,7 @@ partial class Editor : Window
             if (e.Key == Key.Escape)
                 dlg.Close(false);
         };
-        Window owner = this;
-        while (owner.OwnedWindows.OfType<Window>().LastOrDefault(window => window.IsVisible) is Window child)
-            owner = child;
-        var result = await dlg.ShowDialog<bool>(owner);
+        var result = await dlg.ShowDialog<bool>(ActiveDialog());
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
         }, DispatcherPriority.Background);

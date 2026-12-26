@@ -68,7 +68,7 @@ partial class Editor
             try
             {
                 x.Graph(index, "1a").SetAttributeValue("value", edits["1a"].Text);
-                using var l = new Layout(x, index);
+                using var l = new Layout(x, index, NameExtra);
                 info.Text = "Строк в графе 1а: " + l.Title().Length;
                 info.Foreground = Brushes.SeaGreen;
             }
@@ -208,7 +208,7 @@ partial class Editor
                 cfg.SetAttributeValue(k, string.IsNullOrWhiteSpace(t.Text) ? null : Number(t, 0, 99));
             if (index >= 4)
                 cfg.SetAttributeValue("likePE", pe.IsChecked);
-            using var l = new Layout(x, index);
+            using var l = new Layout(x, index, NameExtra);
             actual.Text = $"Фактически   {l.Grid(true).height:0.###} мм / {l.Grid(false).height:0.###} мм";
             return cfg;
         }
@@ -322,7 +322,7 @@ partial class Editor
         s.Child("RegistrationList").SetAttributeValue("startingFromPage", Number(n, 1));
         for (int i = 0; i < Kinds.Length; i++)
         {
-            using var l = new Layout(x, i);
+            using var l = new Layout(x, i, NameExtra);
             l.Grid(true);
             l.Grid(false);
         }
@@ -404,14 +404,30 @@ partial class Editor
         return box;
     }
 
+    double NameExtra => Math.Clamp(Num(Pref.A("nameExtra"), 0), 0, Layout.MaxTransfer);
+
     async Task Preferences()
     {
         var dark = Check("Тёмная тема", Pref.B("dark"));
         var interval = Input(Pref.A("interval", "2"));
         var use = Check("Использовать параметры текущего проекта для новых проектов", false);
+        var extra = Input(NameExtra.ToString("0.##"));
+        extra.Tag = "nameExtra";
+        var dimensions = Label("", 13);
+        void ExplainWidth()
+        {
+            var value = Num(extra.Text, -1);
+            dimensions.Text = value < 0 || value > Layout.MaxTransfer
+                ? $"Допустимо от 0 до {Layout.MaxTransfer} мм."
+                : $"А4 • Обозначение {70 - value:0.##} мм   /   Наименование {63 + value:0.##} мм";
+        }
+        extra.TextChanged += (_, _) => ExplainWidth();
+        ExplainWidth();
         var general = Stack(Label("Интерфейс и файлы", 17), dark, Field("Автосохранение, мин", interval),
             use, Label(w.PreferencesFile, 13), new Separator(), Label("Импорт САПР", 17),
-            Async("Профили импорта", Profiles));
+            Async("Профили импорта", Profiles), new Separator(), Label("Обе спецификации • PDF", 17),
+            Field("Передать от «Обозначения» к «Наименованию», мм", extra), dimensions,
+            Label("0 — стандартные ширины. Изменение от 0 до 15 мм действует на просмотр и экспорт всех проектов.", 13));
 
         var catalog = MaterialCatalog.Read(Pref);
         var materials = Stack(CatalogEditor(catalog), new Separator(),
@@ -462,7 +478,15 @@ partial class Editor
             pages[i].Padding = new Thickness(9, 8);
         }
         var tabs = new TabControl { ItemsSource = pages, Width = 805, SelectedIndex = 0 };
-        if (await Dialog("Настройки программы", tabs, "Сохранить", 885, 610))
+        bool ValidWidth()
+        {
+            if (Num(extra.Text, -1) is >= 0 and <= Layout.MaxTransfer)
+                return true;
+            tabs.SelectedIndex = 0;
+            extra.Focus();
+            return false;
+        }
+        if (await Dialog("Настройки программы", tabs, "Сохранить", 885, 660, validate: ValidWidth))
         {
             int minutes = Number(interval, 1, 1440);
             foreach (var list in lists.Values)
@@ -479,9 +503,10 @@ partial class Editor
             foreach (var (key, input) in captions)
                 Pref.Child("Captions").SetAttributeValue(key, string.IsNullOrWhiteSpace(input.Text) ? null : input.Text.Trim());
             Pref.Child("Templates").ReplaceNodes(lists.Values);
-            Pref.Child("MaterialCatalog").ReplaceNodes(catalog.Select(item => item.Xml()));
+            Pref.Child("MaterialCatalog").ReplaceWith(MaterialCatalog.Export(catalog));
             foreach (var (kind, input) in patterns)
                 Pref.Child("Materials").SetAttributeValue(kind, input.Text.Trim());
+            Pref.SetAttributeValue("nameExtra", Mm(extra, 0, Layout.MaxTransfer));
             Pref.SetAttributeValue("interval", minutes);
             Pref.SetAttributeValue("dark", dark.IsChecked);
             if (use.IsChecked == true)

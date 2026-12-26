@@ -162,6 +162,15 @@ class Workspace
             InitWarning = e.Message;
         }
 
+        try
+        {
+            MaterialCatalog.Initialize(Preferences);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or System.Xml.XmlException or UnauthorizedAccessException)
+        {
+            InitWarning += " Не удалось загрузить справочник материалов. " + e.Message;
+        }
+
         if (!Preferences.Elements("Profile").Any())
         {
             foreach (var suffix in new[]

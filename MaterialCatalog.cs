@@ -68,6 +68,69 @@ static class MaterialCatalog
         return entries;
     }
 
+    public static string DefaultPath => Path.Combine(DataDir, "Materials.xml");
+
+    public static XElement Export(IEnumerable<MaterialEntry> entries) =>
+        new XElement("MaterialCatalog", new XAttribute("version", 1), entries.Select(e => e.Xml()));
+
+    public static List<MaterialEntry> ImportFile(string path)
+    {
+        var config = new System.Xml.XmlReaderSettings
+        {
+            DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersInDocument = 4000000
+        };
+        using var stream = File.OpenRead(path);
+        using var reader = System.Xml.XmlReader.Create(stream, config);
+        var root = XElement.Load(reader);
+        if (root.Name != "MaterialCatalog" || root.A("version") != "1")
+            throw new InvalidDataException("Выберите XML-справочник материалов DocGOST2 версии 1.");
+
+        var entries = new List<MaterialEntry>();
+        var ids = new HashSet<string>();
+        var keys = new HashSet<(string, decimal, string)>();
+        foreach (var row in root.Elements())
+        {
+            var entry = new MaterialEntry(row.A("id").Trim(), row.A("kind").Trim(), Millimeters(row.A("mm")),
+                row.A("name").Trim(), row.A("standard").Trim());
+            if (row.Name != "Material" || !Templates.Materials.ContainsKey(entry.Kind) ||
+                entry.Mm <= 0 || entry.Name == "" || entry.Id is "" or "template" ||
+                !ids.Add(entry.Id) || !keys.Add(Key(entry)))
+                throw new InvalidDataException($"Некорректная или повторная запись № {entries.Count + 1}. Проверьте тип, толщину, имя и идентификатор.");
+            entries.Add(entry);
+        }
+        return entries;
+    }
+
+    static (string, decimal, string) Key(MaterialEntry item) =>
+        (item.Kind, item.Mm, item.Caption.ToUpperInvariant());
+
+    public static int Merge(List<MaterialEntry> current, IEnumerable<MaterialEntry> incoming)
+    {
+        int initial = current.Count;
+        var ids = current.Select(e => e.Id).ToHashSet();
+        var keys = current.Select(Key).ToHashSet();
+        foreach (var item in incoming)
+        {
+            if (ids.Contains(item.Id) || !keys.Add(Key(item)))
+                continue;
+            ids.Add(item.Id);
+            current.Add(item);
+        }
+        return current.Count - initial;
+    }
+
+    public static void Initialize(XElement preferences)
+    {
+        var catalog = preferences.Child("MaterialCatalog");
+        if (catalog.A("version") == "1")
+            return;
+        var entries = Read(preferences);
+        Merge(entries, ImportFile(DefaultPath));
+        catalog.ReplaceWith(Export(entries));
+    }
+
     public static IEnumerable<BoardLayer> Layers(Map data)
     {
         foreach (var key in data.Keys.Where(k => Regex.IsMatch(k, @"^layer\d+$")))

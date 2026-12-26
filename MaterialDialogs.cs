@@ -66,12 +66,53 @@ partial class Editor
             if (rows.Children.Count == 0)
                 rows.Children.Add(Label(entries.Count == 0 ? "Добавьте материал для автоматического подбора при импорте." : "Совпадений нет.", 13));
         }
+        var status = Label("Изменения вступят в силу после сохранения настроек программы.", 13);
+        async Task LoadCatalog(bool builtIn)
+        {
+            var file = builtIn ? MaterialCatalog.DefaultPath : await Pick("Справочник материалов", "*.xml");
+            if (file == null)
+                return;
+            var incoming = MaterialCatalog.ImportFile(file);
+            var merged = new List<MaterialEntry>(entries);
+            int added = MaterialCatalog.Merge(merged, incoming);
+            var mode = Select(["Добавить без перезаписи", "Заменить весь справочник"], 0);
+            var summary = Stack(Label($"В справочнике {entries.Count}, в файле {incoming.Count}."),
+                Label($"При добавлении новых записей — {added}. Совпадений по идентификатору или материалу — {incoming.Count - added}."),
+                mode, Label("При замене останутся только записи из выбранного файла.", 13));
+            if (!await Dialog("Импорт справочника", summary, "Применить", 660, 350))
+                return;
+            entries.Clear();
+            entries.AddRange(mode.SelectedIndex == 1 ? incoming : merged);
+            search.Text = "";
+            Draw();
+            status.Text = $"Записей после импорта — {entries.Count}. Сохраните настройки программы.";
+        }
+
+        async Task SaveCatalog()
+        {
+            var file = await Destination("Справочник материалов.xml", "xml");
+            if (file == null)
+                return;
+            if (!file.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            {
+                file += ".xml";
+                if (File.Exists(file) && !await Ask($"Заменить {file}?", "Заменить"))
+                    return;
+            }
+            foreach (var reserved in new[] { MaterialCatalog.DefaultPath, Path.Combine(DataDir, "defaults.xml"), w.PreferencesFile })
+                if (Path.GetFullPath(file).Equals(Path.GetFullPath(reserved), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Для экспорта выберите другое имя файла.");
+            Save(MaterialCatalog.Export(entries), file, backup: true);
+            status.Text = $"Экспортировано записей — {entries.Count}.";
+        }
         search.TextChanged += (_, _) => Draw();
         Draw();
         return Stack(Label("Справочник материалов платы", 17),
-            Row(Async("+ Материал", () => Edit(null), true), search),
+            Row(Async("+ Материал", () => Edit(null), true), Async("Импорт XML", () => LoadCatalog(false)),
+                Async("Экспорт XML", SaveCatalog), Async("Из поставки", () => LoadCatalog(true))),
+            status, search,
             Label("Для автоподбора должны совпасть тип и толщина. При нескольких совпадениях выберите запись вручную.", 13),
-            rows);
+            new ScrollViewer { Content = rows, MaxHeight = 208 });
     }
 
     async Task<bool> ChooseMaterials(Import.Source source, XElement prefs, XElement options)

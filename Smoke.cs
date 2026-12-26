@@ -91,6 +91,33 @@ partial class Editor
             await SmokeCatalog(file[8..]);
             return;
         }
+        if (file == "width")
+        {
+            var task = Preferences();
+            await Task.Delay(350);
+            var dialog = OwnedWindows.Single();
+            var width = dialog.GetVisualDescendants().OfType<TextBox>().Single(t => t.Tag as string == "nameExtra");
+            width.Text = "8,5";
+            await Task.Delay(180);
+            Capture(dialog, "width.png");
+            Press(dialog, "Сохранить");
+            await task;
+            if (NameExtra != 8.5 || Num(XElement.Load(w.PreferencesFile).A("nameExtra"), 0) != 8.5)
+                throw new Exception("Width preference");
+            index = 1;
+            D.Add(new XElement("Row", new XAttribute("section", 7),
+                new XAttribute("name", "Стеклотекстолит фольгированный\nLAMPLEX 135 FR-4, 1,2 мм\nТУ 22.21.42-001-25145521-2021")));
+            var preview = Preview();
+            await Task.Delay(350);
+            var warning = OwnedWindows.Single();
+            if (warning.Title != "Мелкий текст в спецификации")
+                throw new Exception("Missing width warning");
+            Capture(warning, "warning.png");
+            warning.Close(false);
+            await preview;
+            w.Saved = P.ToString(SaveOptions.DisableFormatting);
+            return;
+        }
         if (file == "settings")
         {
             var task = Preferences();

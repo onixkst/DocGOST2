@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>2.2</Version>
+    <Version>2.2.1</Version>
     <Authors>onixkst</Authors>
     <Company>$(Authors)</Company>
     <ForkUrl>https://github.com/onixkst/DocGOST2</ForkUrl>
@@ -25,7 +25,7 @@
     <PackageReference Include="OpenMcdf" Version="3.4.0" />
     <PackageReference Include="PDFsharp" Version="6.2.2" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
-    <Content Include="Fonts/*;*.md;docs/images/*.png;convert_project.py;defaults.xml;DocGOST2.png"
+    <Content Include="Fonts/*;*.md;docs/images/*.png;convert_project.py;defaults.xml;Materials.xml;DocGOST2.png"
              TargetPath="Data/%(Identity)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
