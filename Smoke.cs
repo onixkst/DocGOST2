@@ -62,6 +62,12 @@ partial class Editor
         var options = new XElement("ImportOptions", new XAttribute("project", Path.GetFileName(path)));
         var selection = ChooseMaterials(source, prefs, options);
         await Task.Delay(350);
+        var question = OwnedWindows.Single();
+        question.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex = 2;
+        await Task.Delay(150);
+        Capture(question, "cladding.png");
+        Press(question, "Далее");
+        await Task.Delay(350);
         var picker = OwnedWindows.Single();
         var choices = picker.GetVisualDescendants().OfType<ComboBox>().ToList();
         Capture(picker, "material-import.png");
@@ -76,6 +82,11 @@ partial class Editor
         P.Child("ImportOptions").ReplaceWith(new XElement(options));
         var repeat = ChooseMaterials(source, prefs, new XElement("ImportOptions", options.Attributes()));
         await Task.Delay(300);
+        var repeatedQuestion = OwnedWindows.Single();
+        if (repeatedQuestion.GetVisualDescendants().OfType<ComboBox>().Single().SelectedIndex != 2)
+            throw new Exception("Cladding choice not restored");
+        Press(repeatedQuestion, "Далее");
+        await Task.Delay(350);
         var again = OwnedWindows.Single();
         if (again.GetVisualDescendants().OfType<ComboBox>().ElementAt(1).SelectedIndex != 2)
             throw new Exception("Manual catalog choice not restored");

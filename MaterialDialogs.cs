@@ -8,7 +8,16 @@ partial class Editor
         async Task Edit(MaterialEntry old)
         {
             var kinds = Templates.Materials.Keys.ToArray();
-            var kind = Select(kinds, Array.IndexOf(kinds, old?.Kind));
+            var kind = Select(kinds.Select(Templates.MaterialType).ToArray(), Array.IndexOf(kinds, old?.Kind));
+            var clad = Select(["Не указано", "С фольгой", "Без фольги"], old?.Clad switch
+            {
+                true => 1,
+                false => 2,
+                null => 0
+            });
+            var cladding = Field("Фольгирование", clad);
+            cladding.IsVisible = kind.SelectedIndex == 0;
+            kind.SelectionChanged += (_, _) => cladding.IsVisible = kind.SelectedIndex == 0;
             var size = Input(old?.Size ?? "", 320);
             size.Watermark = "0,8 мм или 35 мкм";
             var name = Input(old?.Name ?? "", 320);
@@ -16,7 +25,7 @@ partial class Editor
             size.Tag = "thickness";
             name.Tag = "materialName";
             standard.Tag = "standard";
-            var box = Stack(Field("Тип материала", kind), Field("Толщина", size),
+            var box = Stack(Field("Тип материала", kind), cladding, Field("Толщина", size),
                 Field("Полное наименование", name), Field("ГОСТ или ТУ", standard),
                 Label("Без единицы измерения толщина вводится в мм. В спецификации после наименования будет указан ГОСТ или ТУ.", 13));
             box.MaxWidth = 560;
@@ -29,6 +38,11 @@ partial class Editor
             {
                 var mm = MaterialCatalog.Millimeters(size.Text);
                 item = new MaterialEntry(id, kinds[kind.SelectedIndex], mm, name.Text.Trim(), standard.Text.Trim());
+                if (item.Kind == "Ядро" && clad.SelectedIndex != 0)
+                    item = item with
+                    {
+                        Clad = clad.SelectedIndex == 1
+                    };
                 if (mm <= 0 || item.Name == "")
                     message.Text = "Укажите положительную толщину и наименование.";
                 else if (entries.Any(e => e.Id != id && e.Kind == item.Kind && e.Mm == mm &&
@@ -38,7 +52,7 @@ partial class Editor
                     return true;
                 return false;
             }
-            if (!await Dialog("Карточка материала", box, "Применить", 650, 435, validate: Validate))
+            if (!await Dialog("Карточка материала", box, "Применить", 650, 490, validate: Validate))
                 return;
             if (old == null)
                 entries.Add(item);
@@ -115,28 +129,92 @@ partial class Editor
             new ScrollViewer { Content = rows, MaxHeight = 208 });
     }
 
+    async Task<bool> ChooseCladding(Import.Source source, XElement options, XElement saved)
+    {
+        var cores = MaterialCatalog.Layers(source.Variables).Where(l => l.Kind == "Ядро").ToList();
+        bool missing = MaterialCatalog.MissingStack(source.Variables);
+        if (missing)
+            cores.Add(MaterialCatalog.UnspecifiedCore);
+        if (cores.Count == 0)
+            return true;
+
+        var box = Stack(Label("Стеклотекстолит уже включает медную фольгу?", 17),
+            Label("Если да, медь на его сторонах отдельно в спецификацию ПП не попадёт. Остальные слои фольги сохранятся.", 14));
+        box.MaxWidth = 625;
+        var choices = new List<(BoardLayer core, ComboBox pick)>();
+        foreach (var core in cores)
+        {
+            var previous = core.SavedCladding(saved);
+            var items = new List<string> { "Выберите вариант", "Да, фольга входит в стеклотекстолит", "Нет, учитывать фольгу отдельно" };
+            string title = $"Слой {core.Key[5..]}   {core.Material}   {core.Thickness}";
+            if (missing)
+            {
+                title = "В САПР нет описания слоёв. Можно задать один лист стеклотекстолита вручную.";
+                items.Add("Не добавлять материалы автоматически");
+            }
+            var pick = Select(items.ToArray(), previous switch
+            {
+                true => 1,
+                false => 2,
+                null => 0
+            });
+            pick.Width = 580;
+            box.Children.Add(Stack(new Separator(), Label(title), pick));
+            choices.Add((core, pick));
+        }
+
+        var error = Label("");
+        error.Foreground = Danger;
+        box.Children.Add(error);
+        bool Validate()
+        {
+            foreach (var (core, pick) in choices)
+            {
+                if (pick.SelectedIndex <= 0)
+                {
+                    error.Text = $"Выберите вариант для слоя {core.Key[5..]}.";
+                    pick.BringIntoView();
+                    pick.Focus();
+                    return false;
+                }
+            }
+            options.Elements("Core").Remove();
+            foreach (var (core, pick) in choices)
+                if (pick.SelectedIndex != 3)
+                    core.SetCladding(options, pick.SelectedIndex == 1);
+            return true;
+        }
+
+        return await Dialog("Импорт • фольгирование", box, "Далее", 705, Math.Min(650, 285 + 95 * cores.Count), validate: Validate);
+    }
+
     async Task<bool> ChooseMaterials(Import.Source source, XElement prefs, XElement options)
     {
         var catalog = MaterialCatalog.Read(prefs);
-        if (catalog.Count == 0)
-            return true;
         var saved = P.Element("ImportOptions");
         if (saved.A("project") != options.A("project"))
             saved = null;
 
+        if (!await ChooseCladding(source, options, saved))
+            return false;
+        if (catalog.Count == 0)
+            return true;
+
         var box = Stack(Label("Проверьте подбор по типу и толщине. Можно выбрать другую толщину того же типа вручную.", 14));
         var selections = new List<Action>();
-        foreach (var layer in MaterialCatalog.Layers(source.Variables))
+        foreach (var layer in MaterialCatalog.BillLayers(source.Variables, options))
         {
             var matches = layer.Candidates(catalog);
-            var candidates = catalog.Where(e => e.Kind == layer.Kind)
+            var candidates = catalog.Where(layer.Compatible)
                 .OrderBy(e => Math.Abs(e.Mm - layer.Mm)).ToList();
-            var fallback = Templates.Material(prefs, layer.Kind, layer.Material, layer.Thickness);
+            var fallback = Templates.Material(prefs, layer.Kind, layer.Material, layer.Thickness, layer.Clad);
             string auto = matches.Count == 1 ? "Авто · " + matches[0].Caption : "";
             var labels = new List<string> { auto, "По шаблону · " + fallback };
             foreach (var item in candidates)
                 labels.Add($"{item.Size} · {item.Caption}");
             var previous = layer.Selection(saved);
+            if (layer.Kind == "Ядро" && layer.Clad != layer.SavedCladding(saved))
+                previous = "";
             int selected = previous switch
             {
                 "" => 0,
@@ -168,7 +246,12 @@ partial class Editor
             }
             pick.SelectionChanged += (_, _) => Explain();
             Explain();
-            box.Children.Add(Stack(new Separator(), Label($"{layer.Key[5..]}. {layer.Kind}   {layer.Material}   {layer.Thickness}", 16), pick, hint));
+            string title = $"{layer.Key[5..]}. {Templates.MaterialType(layer.Kind)}   {layer.Material}   {layer.Thickness}";
+            if (layer.Key == "layer0")
+                title = "Стеклотекстолит • толщина не задана в САПР, выберите материал";
+            if (layer.Key.StartsWith("foil-"))
+                title = "Фольга • толщина не задана в САПР, выберите материал";
+            box.Children.Add(Stack(new Separator(), Label(title, 16), pick, hint));
             selections.Add(() =>
             {
                 int index = pick.SelectedIndex;

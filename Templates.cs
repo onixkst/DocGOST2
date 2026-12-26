@@ -20,16 +20,28 @@ static class Templates
 
     public static readonly Dictionary<string, string> Materials = new()
     {
-        ["Ядро"] = "Ядро {материал} {толщина}",
+        ["Ядро"] = "Стеклотекстолит {материал} {толщина}",
         ["Препрег"] = "Препрег {материал} {толщина}",
         ["Фольга"] = "Фольга медная {толщина}",
         ["Маска"] = "Маска {материал} {толщина}",
         ["Прочее"] = "{материал} {толщина}"
     };
 
-    public static string Material(XElement prefs, string kind, string material, string thickness)
+    public static string MaterialType(string kind) => kind == "Ядро" ? "Стеклотекстолит" : kind;
+
+    public static string Pattern(XElement prefs, string kind)
     {
         var pattern = prefs.Element("Materials").A(kind, Materials[kind]);
+        if (kind == "Ядро" && pattern == "Ядро {материал} {толщина}")
+            return Materials[kind];
+        return pattern;
+    }
+
+    public static string Material(XElement prefs, string kind, string material, string thickness, bool? clad = null)
+    {
+        var pattern = Pattern(prefs, kind);
+        if (kind == "Ядро" && clad == true && pattern == Materials[kind])
+            pattern = "Стеклотекстолит фольгированный {материал} {толщина}";
         var value = pattern.Replace("{материал}", material).Replace("{толщина}", thickness);
         return Regex.Replace(value.Trim(), @"\s+", " ");
     }

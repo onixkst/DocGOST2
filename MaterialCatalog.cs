@@ -2,18 +2,61 @@ using Map = System.Collections.Generic.Dictionary<string, string>;
 
 sealed record MaterialEntry(string Id, string Kind, decimal Mm, string Name, string Standard)
 {
+    public bool? Clad
+    {
+        get; init;
+    }
     public string Caption => (Name + " " + Standard).Trim();
     public string Size => Mm.ToString("0.######", CultureInfo.GetCultureInfo("ru-RU")) + " мм";
-    public override string ToString() => $"{Kind} · {Size} · {Caption}";
+    public override string ToString() => $"{Templates.MaterialType(Kind)} · {Size} · {Caption}";
 
     public XElement Xml() => new XElement("Material",
         new XAttribute("id", Id), new XAttribute("kind", Kind), new XAttribute("mm", Mm),
-        new XAttribute("name", Name), new XAttribute("standard", Standard));
+        new XAttribute("name", Name), new XAttribute("standard", Standard),
+        Kind == "Ядро" ? new XAttribute("clad", Clad?.ToString().ToLowerInvariant() ?? "unknown") : null);
+
+    public static MaterialEntry FromXml(XElement item)
+    {
+        string id = item.A("id").Trim();
+        string kind = item.A("kind").Trim();
+        bool? clad = null;
+        if (kind == "Ядро")
+        {
+            if (bool.TryParse(item.A("clad"), out var value))
+                clad = value;
+            else if (item.Attribute("clad") == null && (id.StartsWith("l135-") || id.StartsWith("sf235-")))
+                clad = true;
+        }
+        return new MaterialEntry(id, kind, MaterialCatalog.Millimeters(item.A("mm")),
+            item.A("name").Trim(), item.A("standard").Trim())
+        {
+            Clad = clad
+        };
+    }
 }
 
 sealed record BoardLayer(string Key, string Kind, string Material, string Thickness)
 {
+    public bool? Clad
+    {
+        get; init;
+    }
     public decimal Mm => MaterialCatalog.Millimeters(Thickness);
+    public bool Compatible(MaterialEntry item) =>
+        item.Kind == Kind && (Clad == null || item.Clad == null || Clad == item.Clad);
+
+    public bool? SavedCladding(XElement options)
+    {
+        var core = options?.Elements("Core").FirstOrDefault(e => e.A("key") == Key && e.A("source") == Signature);
+        return bool.TryParse(core.A("clad"), out var answer) ? answer : null;
+    }
+
+    public void SetCladding(XElement options, bool clad)
+    {
+        options.Add(new XElement("Core", new XAttribute("key", Key),
+            new XAttribute("source", Signature), new XAttribute("clad", clad)));
+    }
+
     public string Signature => Mm > 0
         ? FormattableString.Invariant($"{Kind}|{Material}|{Mm:0.###}")
         : $"{Kind}|{Material}|{Thickness}";
@@ -33,7 +76,7 @@ sealed record BoardLayer(string Key, string Kind, string Material, string Thickn
         decimal thickness = Mm;
         if (thickness == 0)
             return [];
-        return catalog.Where(m => m.Kind == Kind && m.Mm == thickness).ToList();
+        return catalog.Where(m => Compatible(m) && m.Mm == thickness).ToList();
     }
 }
 
@@ -60,8 +103,7 @@ static class MaterialCatalog
         var entries = new List<MaterialEntry>();
         foreach (var item in prefs.Element("MaterialCatalog")?.Elements("Material") ?? [])
         {
-            var entry = new MaterialEntry(item.A("id"), item.A("kind"), Millimeters(item.A("mm")),
-                item.A("name"), item.A("standard"));
+            var entry = MaterialEntry.FromXml(item);
             if (entry.Mm > 0 && entry.Id != "" && entry.Name != "")
                 entries.Add(entry);
         }
@@ -92,8 +134,9 @@ static class MaterialCatalog
         var keys = new HashSet<(string, decimal, string)>();
         foreach (var row in root.Elements())
         {
-            var entry = new MaterialEntry(row.A("id").Trim(), row.A("kind").Trim(), Millimeters(row.A("mm")),
-                row.A("name").Trim(), row.A("standard").Trim());
+            var entry = MaterialEntry.FromXml(row);
+            if (row.Attribute("clad") != null && row.A("clad") != "unknown" && !bool.TryParse(row.A("clad"), out _))
+                throw new InvalidDataException("Проверьте признак фольгирования.");
             if (row.Name != "Material" || !Templates.Materials.ContainsKey(entry.Kind) ||
                 entry.Mm <= 0 || entry.Name == "" || entry.Id is "" or "template" ||
                 !ids.Add(entry.Id) || !keys.Add(Key(entry)))
@@ -138,10 +181,67 @@ static class MaterialCatalog
                 data[key], data.GetValueOrDefault("_size" + key, ""));
     }
 
+    public static readonly BoardLayer UnspecifiedCore = new("layer0", "Ядро", "", "");
+
+    public static bool MissingStack(Map data)
+    {
+        return data.ContainsKey("_hasBoard") && !Layers(data).Any(l => l.Kind is "Ядро" or "Препрег" or "Фольга");
+    }
+
+    // В Altium диэлектрик под проводником имеет тот же номер слоя.
+    // Сортируем только для расчёта соседства, сохраняя исходные ключи импорта.
+    public static IEnumerable<BoardLayer> BillLayers(Map data, XElement options)
+    {
+        var layers = Layers(data).ToList();
+        if (MissingStack(data) && UnspecifiedCore.SavedCladding(options).HasValue)
+            layers.Add(UnspecifiedCore);
+        var stack = layers.Where(l => l.Kind is "Фольга" or "Ядро" or "Препрег")
+            .OrderBy(l => data.GetValueOrDefault("_stack" + l.Key, "").PadLeft(16, '0'), StringComparer.Ordinal)
+            .ToList();
+        var included = new HashSet<string>();
+        var missing = new Dictionary<int, BoardLayer>();
+        for (int i = 0; i < stack.Count; i++)
+        {
+            var core = stack[i];
+            if (core.Kind != "Ядро" || core.SavedCladding(options) is not bool clad)
+                continue;
+
+            foreach (int side in new[] { -1, 1 })
+            {
+                int neighbor = i + side;
+                if (neighbor >= 0 && neighbor < stack.Count && stack[neighbor].Kind == "Фольга")
+                {
+                    if (clad)
+                        included.Add(stack[neighbor].Key);
+                    continue;
+                }
+
+                // Если толщина не задана, материал можно выбрать вручную.
+                if (data.GetValueOrDefault("_copperCount") == "1")
+                {
+                    if (side > 0 || stack.Any(l => l.Kind == "Фольга"))
+                        continue;
+                }
+                int boundary = side < 0 ? i : i + 1;
+                missing[boundary] = new BoardLayer("foil-" + boundary, "Фольга", "", "");
+                if (clad)
+                    included.Add(missing[boundary].Key);
+            }
+        }
+        foreach (var layer in layers.Concat(missing.Values))
+        {
+            if (!included.Contains(layer.Key))
+                yield return layer with
+                {
+                    Clad = layer.SavedCladding(options)
+                };
+        }
+    }
+
     public static IEnumerable<(string Key, string Name, string Id)> Resolve(Map data, XElement prefs, XElement options)
     {
         var catalog = Read(prefs);
-        foreach (var layer in Layers(data))
+        foreach (var layer in BillLayers(data, options))
         {
             var choice = layer.Selection(options);
             MaterialEntry entry = null;
@@ -152,9 +252,9 @@ static class MaterialCatalog
                     entry = matches[0];
             }
             else if (choice != "template")
-                entry = catalog.FirstOrDefault(e => e.Kind == layer.Kind && e.Id == choice);
+                entry = catalog.FirstOrDefault(e => layer.Compatible(e) && e.Id == choice);
 
-            var caption = entry?.Caption ?? Templates.Material(prefs, layer.Kind, layer.Material, layer.Thickness);
+            var caption = entry?.Caption ?? Templates.Material(prefs, layer.Kind, layer.Material, layer.Thickness, layer.Clad);
             if (caption != "")
                 yield return (layer.Key, caption, entry?.Id ?? "");
         }

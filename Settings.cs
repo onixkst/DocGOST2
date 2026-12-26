@@ -434,10 +434,10 @@ partial class Editor
             Label("Если материал не подобран", 17),
             Label("Доступны {материал} и {толщина}. Толщина включает единицу измерения.", 13));
         var patterns = new Dictionary<string, TextBox>();
-        foreach (var (kind, pattern) in Templates.Materials)
+        foreach (var kind in Templates.Materials.Keys)
         {
-            var input = Input(Pref.Element("Materials").A(kind, pattern), 390);
-            materials.Children.Add(Field(kind, input));
+            var input = Input(Templates.Pattern(Pref, kind), 390);
+            materials.Children.Add(Field(Templates.MaterialType(kind), input));
             patterns[kind] = input;
         }
         materials.Children.Add(Button("Вернуть исходные названия", () =>

@@ -96,6 +96,7 @@ static class Import
             foreach (var v in tv.EnumerateObject())
                 vars[v.Name] = v.Value.ToString();
         var pcb = File.ReadAllText(Path.ChangeExtension(path, "kicad_pcb"));
+        vars["_hasBoard"] = "true";
         int layerIndex = 0;
         foreach (var stack in Blocks(pcb, "stackup"))
         {
@@ -125,7 +126,10 @@ static class Import
 
         var copper = Blocks(pcb, "layers").SelectMany(layer => Regex.Matches(layer, @"\(\d+\s+""[^""]+\.Cu""\s+(?:signal|power|mixed|jumper)\b").Cast<Match>()).Count();
         if (copper > 0)
+        {
+            vars["_copperCount"] = copper.ToString();
             vars["_multilayer"] = copper > 2 ? "true" : "false";
+        }
         ReadSheet(Path.ChangeExtension(path, "kicad_sch"), new HashSet<string>(), list);
     }
 
@@ -235,6 +239,7 @@ static class Import
             var doc = Get(m, "DocumentPath");
             if (doc.EndsWith(".pcbdoc", StringComparison.OrdinalIgnoreCase) && !vars.ContainsKey("_multilayer"))
             {
+                vars["_hasBoard"] = "true";
                 var pcb = Decode(Path.Combine(Path.GetDirectoryName(path), doc.Replace('\\', Path.DirectorySeparatorChar)));
                 var stack = Regex.Matches(pcb, @"(?i)V9_STACK_LAYER(\d+)_DIEL(TYPE|HEIGHT|MATERIAL)=([^\x00|\r\n]+)").Cast<Match>().GroupBy(m => m.Groups[1].Value);
                 int count = 0;
@@ -248,6 +253,7 @@ static class Import
                         height = MaterialCatalog.Millimeters(height).ToString("0.###") + " мм";
                     string kind = V("TYPE") == "1" ? "Ядро" : "Препрег";
                     AddLayer(vars, ++count, kind, V("MATERIAL"), height);
+                    vars["_stacklayer" + count] = layer.Key + ":1";
                 }
 
                 var copper = Regex.Matches(pcb, @"(?i)V9_STACK_LAYER(\d+)_(?:COPTHICK|COPPERTHICKNESS|COPPERTHICK)=([\d.,]+)\s*(mm|mil|um|мкм|µm|μm)?")
@@ -257,6 +263,7 @@ static class Import
                 {
                     var size = MaterialCatalog.Millimeters(foil.Groups[2].Value + foil.Groups[3].Value);
                     AddLayer(vars, ++count, "Фольга", "", size.ToString("0.###") + " мм");
+                    vars["_stacklayer" + count] = foil.Groups[1].Value + ":0";
                 }
                 // При отсутствии медных слоёв в записи оцениваем число проводников по диэлектрикам.
                 if (copper.Length > 0)
