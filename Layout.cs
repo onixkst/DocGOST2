@@ -29,12 +29,16 @@ sealed class Layout : IDisposable
     public List<List<Line>> Pages = new();
     public bool Register;
     public int Count => Pages.Count + (Register ? 1 : 0);
-    public static string FontPath => Path.Combine(AppContext.BaseDirectory, "Fonts", "GOST_A.TTF");
+    public static string FontPath => Path.Combine(DataDir, "Fonts", "GOST_A.TTF");
 
     double Size(string key, double d = 3.5) => Num(font.Element(key)?.Value, d);
     double text => Size("TableText");
 
-    public Layout(XElement project, int index)
+    public const int MaxTransfer = 15;
+    internal double NameWidth => widths[4];
+    internal double DesignationWidth => widths[3];
+
+    public Layout(XElement project, int index, double nameExtra = 0)
     {
         p = project;
         i = index;
@@ -45,9 +49,9 @@ sealed class Layout : IDisposable
         if (src == "")
             src = FontPath;
         else if (!font.B("isSystemFont") && !Path.IsPathRooted(src))
-            src = File.Exists(Path.Combine(AppContext.BaseDirectory, "Fonts", src)) ? Path.Combine(AppContext.BaseDirectory, "Fonts", src) : Path.Combine(AppContext.BaseDirectory, src);
+            src = File.Exists(Path.Combine(DataDir, "Fonts", src)) ? Path.Combine(DataDir, "Fonts", src) : Path.Combine(AppContext.BaseDirectory, src);
         if (font.A("source") == "" && !File.Exists(src))
-            throw new IOException("Выберите системный шрифт или файл TTF/OTF в разделе «Шрифты и переносы». По умолчанию ожидается Fonts/GOST_A.TTF.");
+            throw new IOException("Выберите системный шрифт или файл TTF/OTF в разделе «Настройки проекта». По умолчанию ожидается Data/Fonts/GOST_A.TTF.");
         face = font.B("isSystemFont") && font.A("source") != "" ? SKTypeface.FromFamilyName(src) : SKTypeface.FromFile(src);
         if (font.B("isSystemFont") && font.A("source") != "" && !SKFontManager.Default.FontFamilies.Contains(src, StringComparer.OrdinalIgnoreCase))
             throw new IOException("Системный шрифт не установлен: " + src);
@@ -65,12 +69,18 @@ sealed class Layout : IDisposable
         {
             0 or 1 => [6, 6, 8, 70, 63, 10, 22],
             3 => [7, 60, 45, 70, 55, 70, 16, 16, 16, 16, 24],
-            4 when !c.B("likePE") => [12, 58, 80, 35],
+            4 or 5 when !c.B("likePE") => [12, 58, 80, 35],
             _ => [20, 110, 10, 45]
         };
         var sum = widths.Sum();
         for (int k = 0; k < widths.Length; k++)
             widths[k] *= body / sum;
+        if (i < 2)
+        {
+            double transfer = Math.Clamp(nameExtra, 0, MaxTransfer);
+            widths[3] -= transfer;
+            widths[4] += transfer;
+        }
         split = c.A("wrap", s.Element("WrapMode")?.Value) == "NextRow";
         if (Requested > 0 && Requested < 8)
             Warnings.Add("Высота меньше 8 мм");
@@ -156,6 +166,32 @@ sealed class Layout : IDisposable
         return lines;
     }
 
+    static bool IsCategory(XElement row)
+    {
+        if (row.A("origin").StartsWith("heading:"))
+            return true;
+        if (row.A("designator") != "" || row.A("quantity") != "")
+            return false;
+        return !string.IsNullOrWhiteSpace(row.A("name"));
+    }
+
+    public IEnumerable<string> NameWarnings()
+    {
+        if (i >= 2 || split)
+            yield break;
+
+        int number = 0;
+        foreach (var row in p.Doc(i).Elements("Row"))
+        {
+            number++;
+            string name = row.A("name");
+            int count = Wrap(name, NameWidth, text).Length;
+            if (count < 3)
+                continue;
+            yield return $"{Names[i]} · строка {number} · строк текста: {count} — {name}";
+        }
+    }
+
     public void Plan()
     {
         Pages.Clear();
@@ -189,31 +225,63 @@ sealed class Layout : IDisposable
 
         int serial = 0;
         int pos = 0;
+        int gap = c.N("sectionGap", s.N("sectionGap", 1));
+        void SpaceBefore(int spaces, int required)
+        {
+            if (spaces < 0 || spaces > 100)
+                throw new InvalidDataException("Проверьте число строк отступа.");
+            Ensure(spaces + required);
+            for (int j = 0; j < spaces; j++)
+                page.Add(null);
+        }
+
         string prev = "";
+        bool hasItems = false;
+        int blankRows = 0;
+        string previousGroup = "";
+        bool afterCategory = false;
         foreach (var row in p.Doc(i).Elements("Row"))
         {
             string section = row.A("section");
             bool heading = i < 2 && section != prev && row.N("section") > 0;
+            bool category = i == 2 && IsCategory(row);
+            string group = row.A("group").Trim();
+            bool changedGroup = i == 2 && group != "" && previousGroup != "" && group != previousGroup && !afterCategory;
+            if (group != "")
+                previousGroup = group;
             prev = section;
             if (heading)
             {
                 // Reserve the heading, a separator and at least one item together.
                 int required = row.B("underlined") ? 4 : 3;
-                Ensure(required);
-                if (page.Count + required < limit)
-                    page.Add(null);
+                if (hasItems)
+                    SpaceBefore(Math.Max(0, gap - blankRows), required);
+                else
+                {
+                    Ensure(required);
+                    if (page.Count + required < limit)
+                        page.Add(null);
+                }
                 var name = Sections.ElementAtOrDefault(row.N("section")) ?? section;
                 page.Add(new Line([name], true));
                 page.Add(null);
             }
+            else if ((category || changedGroup) && hasItems)
+                SpaceBefore(Math.Max(0, gap - blankRows), category ? 2 : 1);
             else
                 Ensure(row.B("underlined") ? 2 : 1);
+
+            bool blank = fields.All(key => string.IsNullOrWhiteSpace(row.A(key)));
+            blankRows = blank && !heading ? blankRows + 1 : 0;
+            hasItems |= !blank || heading;
+            if (!blank)
+                afterCategory = category;
             var lines = fields.Select((f, k) =>
             {
                 string value = row.A(f);
                 if (i == 3 && f == "designator")
                     value = (++serial).ToString();
-                if (i == 4 && f == "position" && value == "")
+                if (i >= 4 && f == "position" && value == "")
                     value = (++serial).ToString();
                 if (f == "position" && value == "Авто")
                     value = (++pos).ToString();
@@ -241,18 +309,24 @@ sealed class Layout : IDisposable
         var notes = p.Doc(i).Elements("Note").Where(e => !string.IsNullOrWhiteSpace(e.Value)).ToList();
         if (i < 2 && notes.Count > 0)
         {
-            Ensure(3);
-            page.Add(new Line(["Примечания:"], Note: true));
+            int indent = c.N("notesGap", s.N("notesGap", 3));
+            var lines = new List<string>();
             int n = 0;
             foreach (var note in notes)
+                lines.AddRange(Wrap(++n + ". " + note.Value, body - widths.Take(3).Sum(), text));
+
+            // Если блок помещается на чистом листе, не разрываем его.
+            var next = Grid(false);
+            int capacity = next.count - next.top - next.bottom;
+            int required = lines.Count + 1;
+            if (required + indent > capacity && page.Count + required + indent > limit)
+                required = 2;
+            SpaceBefore(indent, required);
+            page.Add(new Line(["Примечания:"], Note: true));
+            foreach (var line in lines)
             {
                 Ensure(1);
-                foreach (var line in Wrap(++n + ". " + note.Value, body - widths.Take(3).Sum(), text))
-                {
-                    if (page.Count == total)
-                        Next(true);
-                    page.Add(new Line([line], Note: true));
-                }
+                page.Add(new Line([line], Note: true));
             }
         }
 
@@ -354,7 +428,7 @@ sealed class Layout : IDisposable
                 Rule(x + dx, 267, x + dx, 277);
             Print(number, x + 65, 252, 120, 15, Size("TitleBlockLarge", 5));
             Print(string.Join("\n", Title()), x + 65, 267, 70, 18, Size("TitleBlockText"), fixedSize: true);
-            Print(G("1b") != "" ? G("1b") : i >= 2 ? Names[i] : "", x + 65, 285, 70, 7, 2.5);
+            Print(G("1b") != "" ? G("1b") : i >= 2 ? Names[Math.Min(i, 4)] : "", x + 65, 285, 70, 7, 2.5);
             Print("Лит.", x + 135, 267, 15, 5);
             Print("Лист", x + 150, 267, 15, 5);
             Print("Листов", x + 165, 267, 20, 5);
@@ -486,7 +560,7 @@ sealed class Layout : IDisposable
 
                 Print(new[] { "на из-\nделие", "в ком-\nплекты", "на ре-\nгулир.", "всего" }[k - 7], x, 14, dw, 18, Size("TableHeader"));
             }
-            else if (i == 4 && !c.B("likePE") && k == 1)
+            else if (i >= 4 && !c.B("likePE") && k == 1)
                 Print("№\nстроки", x, 5, dw, header, Size("TableHeader"));
             else if (i == 3 && k == 4)
                 Print("Обозначение\nдокумента на поставку", x, 5, dw, header, Size("TableHeader"));

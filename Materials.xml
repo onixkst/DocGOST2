@@ -1,0 +1,33 @@
+<MaterialCatalog version="1">
+  <Material id="l135-100" kind="Ядро" clad="true" mm="0.1" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,1 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-150" kind="Ядро" clad="true" mm="0.15" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,15 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-200" kind="Ядро" clad="true" mm="0.2" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,2 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-250" kind="Ядро" clad="true" mm="0.25" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,25 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-300" kind="Ядро" clad="true" mm="0.3" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,3 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-400" kind="Ядро" clad="true" mm="0.4" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,4 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-500" kind="Ядро" clad="true" mm="0.5" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,5 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-600" kind="Ядро" clad="true" mm="0.6" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,6 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-710" kind="Ядро" clad="true" mm="0.71" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,71 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-800" kind="Ядро" clad="true" mm="0.8" name="Стеклотекстолит LAMPLEX 135 FR-4, 0,8 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-1000" kind="Ядро" clad="true" mm="1.0" name="Стеклотекстолит LAMPLEX 135 FR-4, 1,0 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-1200" kind="Ядро" clad="true" mm="1.2" name="Стеклотекстолит LAMPLEX 135 FR-4, 1,2 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-1500" kind="Ядро" clad="true" mm="1.5" name="Стеклотекстолит LAMPLEX 135 FR-4, 1,5 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-1600" kind="Ядро" clad="true" mm="1.6" name="Стеклотекстолит LAMPLEX 135 FR-4, 1,6 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="l135-2000" kind="Ядро" clad="true" mm="2.0" name="Стеклотекстолит LAMPLEX 135 FR-4, 2,0 мм" standard="ТУ 22.21.42-001-25145521-2021" />
+  <Material id="sf235-500" kind="Ядро" clad="true" mm="0.5" name="Стеклотекстолит СФ-2-35Г-0,5 I кл." standard="ГОСТ 10316-78" />
+  <Material id="sf235-800" kind="Ядро" clad="true" mm="0.8" name="Стеклотекстолит СФ-2-35Г-0,8 I кл." standard="ГОСТ 10316-78" />
+  <Material id="sf235-1000" kind="Ядро" clad="true" mm="1.0" name="Стеклотекстолит СФ-2-35Г-1,0 I кл." standard="ГОСТ 10316-78" />
+  <Material id="sf235-1500" kind="Ядро" clad="true" mm="1.5" name="Стеклотекстолит СФ-2-35Г-1,5 I кл." standard="ГОСТ 10316-78" />
+  <Material id="sf235-2000" kind="Ядро" clad="true" mm="2.0" name="Стеклотекстолит СФ-2-35Г-2,0 I кл." standard="ГОСТ 10316-78" />
+  <Material id="sf235-2500" kind="Ядро" clad="true" mm="2.5" name="Стеклотекстолит СФ-2-35Г-2,5 I кл." standard="ГОСТ 10316-78" />
+  <Material id="sf235-3000" kind="Ядро" clad="true" mm="3.0" name="Стеклотекстолит СФ-2-35Г-3,0 I кл." standard="ГОСТ 10316-78" />
+  <Material id="pp135-80" kind="Препрег" mm="0.08" name="Препрег LAMPLEX 135 FR-4, ткань 1080" standard="ТУ 22.21.42-002-25145521-2021" />
+  <Material id="pp135-120" kind="Препрег" mm="0.12" name="Препрег LAMPLEX 135 FR-4, ткань 2116" standard="ТУ 22.21.42-002-25145521-2021" />
+  <Material id="pp135-200" kind="Препрег" mm="0.2" name="Препрег LAMPLEX 135 FR-4, ткань 7628" standard="ТУ 22.21.42-002-25145521-2021" />
+  <Material id="fmeg-12" kind="Фольга" mm="0.012" name="Фольга медная ФМЭГ АЦ 12 мкм" standard="ТУ 24.44.25-049-05774969-2020" />
+  <Material id="fmeg-18" kind="Фольга" mm="0.018" name="Фольга медная ФМЭГ АЦ 18 мкм" standard="ТУ 24.44.25-049-05774969-2020" />
+  <Material id="fmeg-35" kind="Фольга" mm="0.035" name="Фольга медная ФМЭГ АЦ 35 мкм" standard="ТУ 24.44.25-049-05774969-2020" />
+  <Material id="fmeg-50" kind="Фольга" mm="0.05" name="Фольга медная ФМЭГ АЦ 50 мкм" standard="ТУ 24.44.25-049-05774969-2020" />
+  <Material id="fmeg-70" kind="Фольга" mm="0.07" name="Фольга медная ФМЭГ АЦ 70 мкм" standard="ТУ 24.44.25-049-05774969-2020" />
+  <Material id="fmeg-105" kind="Фольга" mm="0.105" name="Фольга медная ФМЭГ АЦ 105 мкм" standard="ТУ 24.44.25-049-05774969-2020" />
+</MaterialCatalog>

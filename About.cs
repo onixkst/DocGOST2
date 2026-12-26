@@ -39,7 +39,7 @@ partial class Editor
             VerticalAlignment = VerticalAlignment.Center
         };
 
-        using var bitmap = new Bitmap(Path.Combine(AppContext.BaseDirectory, "DocGOST2.png"));
+        using var bitmap = new Bitmap(Path.Combine(DataDir, "DocGOST2.png"));
         var logo = new Image { Source = bitmap, Width = 62, Height = 62 };
         var version = new Border
         {

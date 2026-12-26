@@ -148,7 +148,15 @@ partial class Editor : Window
         await Dialog("Операция остановлена", Stack(Label(code + "    " + e.Message, 16), new Expander { Header = "Подробности", Content = new SelectableTextBlock { Text = e.ToString(), MaxWidth = 600, TextWrapping = TextWrapping.Wrap } }), "Закрыть", 650, 370, false);
     }
 
-    async Task<bool> Dialog(string title, Control content, string ok = "Применить", int width = 650, int height = 640, bool cancel = true)
+    Window ActiveDialog()
+    {
+        Window owner = this;
+        while (owner.OwnedWindows.OfType<Window>().LastOrDefault(window => window.IsVisible) is Window child)
+            owner = child;
+        return owner;
+    }
+
+    async Task<bool> Dialog(string title, Control content, string ok = "Применить", int width = 650, int height = 640, bool cancel = true, Func<bool> validate = null)
     {
         var dlg = new Window
         {
@@ -169,7 +177,11 @@ partial class Editor : Window
             LastChildFill = true
         };
         DockTo(root, new TextBlock { Text = title, FontSize = 21, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 16) }, Dock.Top);
-        var actions = Row(Button(ok, () => dlg.Close(true), true));
+        var actions = Row(Button(ok, () =>
+        {
+            if (validate == null || validate())
+                dlg.Close(true);
+        }, true));
         actions.HorizontalAlignment = H.Right;
         actions.Margin = new Thickness(0, 14, 0, 0);
         if (cancel)
@@ -182,7 +194,7 @@ partial class Editor : Window
             if (e.Key == Key.Escape)
                 dlg.Close(false);
         };
-        var result = await dlg.ShowDialog<bool>(this);
+        var result = await dlg.ShowDialog<bool>(ActiveDialog());
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
         }, DispatcherPriority.Background);
@@ -198,7 +210,7 @@ partial class Editor : Window
         MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ApplyTheme();
-        var imagePath = Path.Combine(AppContext.BaseDirectory, "DocGOST2.png");
+        var imagePath = Path.Combine(DataDir, "DocGOST2.png");
         Icon = new WindowIcon(imagePath);
         var logo = new Image { Width = 34, Height = 34, Source = new Avalonia.Media.Imaging.Bitmap(imagePath) };
         status.Foreground = Secondary;
@@ -207,20 +219,29 @@ partial class Editor : Window
         {
             Margin = new Thickness(16)
         };
-        var bar = Row(logo, new TextBlock { Text = "DocGOST2", FontSize = 22, FontWeight = FontWeight.Bold, Foreground = Brand, Margin = new Thickness(1, 0, 18, 0), VerticalAlignment = VerticalAlignment.Center }, Async("Создать", Create), Async("Открыть", Open), Async("Сохранить", () => Write(false)), Async("Сохранить как…", () => Write(true)), Async("Импорт САПР", LoadBoard), Async("Просмотр", Preview), Async("Экспорт PDF", Export, true), Async("Настройки", Preferences), Async("О программе", About));
+        var brand = Label("DocGOST2", 21);
+        brand.FontWeight = FontWeight.Bold;
+        brand.Foreground = Brand;
+        Border Divider() => new Border { Background = Edge, Width = 1, Margin = new Thickness(5, 3) };
+        var bar = Row(logo, brand, Divider(),
+            Async("Создать", Create), Async("Открыть", Open), Async("Сохранить", () => Write(false)),
+            Async("Сохранить как…", () => Write(true)), Divider(),
+            Async("Импорт САПР", LoadBoard), Async("Просмотр", Preview), Async("Экспорт PDF", Export, true),
+            Divider(), Async("Настройки программы", Preferences), Async("О программе", About));
         DockTo(root, new ScrollViewer { Content = bar, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 0, 0, 16) }, Dock.Top);
         DockTo(root, recoveryBanner, Dock.Top);
         status.Margin = new Thickness(0, 10, 0, 0);
         DockTo(root, status, Dock.Bottom);
-        side.Width = 245;
-        side.Spacing = 6;
-        var sidebar = PanelCard(Scroll(side), new Thickness(13));
+        side.Width = 242;
+        side.Spacing = 4;
+        var sidebar = PanelCard(Scroll(side), new Thickness(11));
         sidebar.Margin = new Thickness(0, 0, 14, 0);
         DockTo(root, sidebar, Dock.Left);
         var center = new DockPanel();
         DockTo(center, heading, Dock.Top);
         var actions = Row(Button("+ Строка", () => Insert(false), true), Button("Копия", () => Insert(true)), Button("Удалить", Remove), Button("↑", () => Shift(-1)), Button("↓", () => Shift(1)), Button("↶", () => History(true)), Button("↷", () => History(false)), Async("Копировать", Copy), Async("Вставить", Paste), Async("Поиск и замена", Replace));
         DockTo(center, new ScrollViewer { Content = actions, Margin = new Thickness(0, 12, 0, 12), HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled }, Dock.Top);
+        DockTo(center, pager, Dock.Top);
         center.Children.Add(Scroll(table));
         root.Children.Add(PanelCard(center, new Thickness(15)));
         Content = root;
@@ -274,7 +295,41 @@ partial class Editor : Window
     }
 
 
-    const int BatchSize = 32;
+    readonly DockPanel pager = new() { Margin = new Thickness(0, 0, 0, 10) };
+    static readonly int[] PageSizes = [20, 40, 60, 100];
+    int BatchSize => PageSizes.Contains(Pref.N("pageSize")) ? Pref.N("pageSize") : 20;
+
+    void UpdatePager(int count)
+    {
+        pager.Children.Clear();
+        var sizes = Select(PageSizes.Select(n => n.ToString()).ToArray(), Array.IndexOf(PageSizes, BatchSize));
+        sizes.MinWidth = 0;
+        sizes.Width = 80;
+        sizes.SelectionChanged += async (_, _) =>
+        {
+            if (sizes.SelectedIndex < 0 || !pager.IsVisualAncestorOf(sizes))
+                return;
+            int size = PageSizes[sizes.SelectedIndex];
+            if (size == BatchSize)
+                return;
+            Pref.SetAttributeValue("pageSize", size);
+            offset = offset / size * size;
+            Refresh();
+            await Safe(() =>
+            {
+                w.SavePrefs();
+                return Task.CompletedTask;
+            });
+        };
+        var back = Button("← Назад", () => Page(-1));
+        var forward = Button("Далее →", () => Page(1));
+        back.IsEnabled = offset > 0;
+        forward.IsEnabled = offset + BatchSize < count;
+        DockTo(pager, Row(back, forward), Dock.Right);
+        var range = count == 0 ? "Нет строк" : $"{offset + 1}–{Math.Min(count, offset + BatchSize)} из {count}";
+        pager.Children.Add(Row(Label("Строк на странице", 13), sizes, Label("   " + range, 13)));
+    }
+
     int offset;
     XElement displayed;
     void Page(int delta)
@@ -310,7 +365,7 @@ partial class Editor : Window
             side.Children.Add(t);
         }
         Add(Label("ДОКУМЕНТЫ    /    PDF", 12));
-        for (int j = 0; j < 5; j++)
+        for (int j = 0; j < Kinds.Length; j++)
         {
             int k = j;
             var cfg = P.Config(k);
@@ -322,24 +377,25 @@ partial class Editor : Window
                 w.Snapshot();
                 cfg.SetAttributeValue("exportEnabled", b.IsChecked);
             };
-            var sel = Button(new[] { "Спецификация", "Спецификация ПП", "ПЭ3   Элементы", "ВП   Покупные", "ВН   Носители" }[k], () =>
+            var sel = Button(new[] { "Спецификация", "Спецификация ПП", "ПЭ3   Элементы", "ВП   Покупные", "ВН   Носители", "ВН   Носители ПП" }[k], () =>
             {
                 index = k;
                 Refresh();
             }, index == k);
-            sel.Width = 207;
+            sel.Width = 197;
             sel.HorizontalContentAlignment = H.Left;
-            sel.Padding = new Thickness(12, 9);
+            sel.Padding = new Thickness(12, 7);
             Add(Row(b, sel));
         }
 
         Add(new Separator());
+        Add(Label("ТЕКУЩИЙ ДОКУМЕНТ", 12));
         Add(Async("Основная надпись", StampDialog));
         Add(Async("Параметры листов", PageSettings));
-        Add(Async("Шрифты и переносы", Fonts));
         if (index < 2)
             Add(Async("Примечания", Notes));
         Add(new Separator());
+        Add(Async("Настройки проекта", ProjectSettings));
         Add(Label("ИСПОЛНЕНИЕ", 12));
         Add(Label(P.VariantName(), 16));
         foreach (var v in P.Element("Variants")?.Elements("Project").ToList() ?? [])
@@ -350,7 +406,7 @@ partial class Editor : Window
                 Refresh();
             }));
         Add(Async("+ Исполнение", CloneVariant));
-        Add(Async("Профили импорта", Profiles));
+
         var keys = Keys;
         table.Children.Clear();
         double Size(string k) => k switch
@@ -391,14 +447,7 @@ partial class Editor : Window
 
         int count = D.Elements("Row").Count();
         offset = Math.Clamp(offset, 0, Math.Max(0, (count - 1) / BatchSize * BatchSize));
-        if (count > BatchSize)
-        {
-            var back = Button("←", () => Page(-1));
-            var forward = Button("→", () => Page(1));
-            back.IsEnabled = offset > 0;
-            forward.IsEnabled = offset + BatchSize < count;
-            table.Children.Insert(0, Row(back, Label($"{offset + 1}–{Math.Min(count, offset + BatchSize)} из {count}"), forward));
-        }
+        UpdatePager(count);
 
         int n = offset;
         var rows = D.Elements("Row").Skip(offset).Take(BatchSize).ToList();

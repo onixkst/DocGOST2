@@ -81,6 +81,14 @@ static class Import
     }
 
     static string Q(Match m) => m.Groups[1].Success ? Regex.Unescape(m.Groups[1].Value) : m.Value;
+    static void AddLayer(Map vars, int index, string kind, string material, string thickness)
+    {
+        string key = "layer" + index;
+        vars[key] = material;
+        vars["_kind" + key] = kind;
+        vars["_size" + key] = thickness;
+    }
+
     static void KiCad(string path, List<Map> list, Map vars)
     {
         using var json = JsonDocument.Parse(File.ReadAllText(path));
@@ -88,19 +96,40 @@ static class Import
             foreach (var v in tv.EnumerateObject())
                 vars[v.Name] = v.Value.ToString();
         var pcb = File.ReadAllText(Path.ChangeExtension(path, "kicad_pcb"));
-        foreach (var layer in Blocks(pcb, "layer"))
+        vars["_hasBoard"] = "true";
+        int layerIndex = 0;
+        foreach (var stack in Blocks(pcb, "stackup"))
         {
-            if (!layer.Contains("(material "))
-                continue;
-            var material = Blocks(layer, "material").FirstOrDefault();
-            var thick = Blocks(layer, "thickness").FirstOrDefault();
-            if (material != null)
-                vars["layer" + vars.Count] = Q(Token.Matches(material)[2]) + (thick == null ? "" : " " + Q(Token.Matches(thick)[2]) + " мм");
+            foreach (var layer in Blocks(stack, "layer"))
+            {
+                string Value(string key)
+                {
+                    var block = Blocks(layer, key).FirstOrDefault();
+                    return block == null ? "" : Q(Token.Matches(block)[2]);
+                }
+
+                string material = Value("material");
+                string thickness = Value("thickness");
+                string kind = Value("type").ToLowerInvariant() switch
+                {
+                    "core" => "Ядро",
+                    "prepreg" => "Препрег",
+                    "copper" => "Фольга",
+                    "top solder mask" or "bottom solder mask" or "solder mask" => "Маска",
+                    _ => "Прочее"
+                };
+                if (kind == "Прочее" && material == "")
+                    continue;
+                AddLayer(vars, ++layerIndex, kind, material, thickness == "" ? "" : thickness + " мм");
+            }
         }
 
         var copper = Blocks(pcb, "layers").SelectMany(layer => Regex.Matches(layer, @"\(\d+\s+""[^""]+\.Cu""\s+(?:signal|power|mixed|jumper)\b").Cast<Match>()).Count();
         if (copper > 0)
+        {
+            vars["_copperCount"] = copper.ToString();
             vars["_multilayer"] = copper > 2 ? "true" : "false";
+        }
         ReadSheet(Path.ChangeExtension(path, "kicad_sch"), new HashSet<string>(), list);
     }
 
@@ -210,6 +239,7 @@ static class Import
             var doc = Get(m, "DocumentPath");
             if (doc.EndsWith(".pcbdoc", StringComparison.OrdinalIgnoreCase) && !vars.ContainsKey("_multilayer"))
             {
+                vars["_hasBoard"] = "true";
                 var pcb = Decode(Path.Combine(Path.GetDirectoryName(path), doc.Replace('\\', Path.DirectorySeparatorChar)));
                 var stack = Regex.Matches(pcb, @"(?i)V9_STACK_LAYER(\d+)_DIEL(TYPE|HEIGHT|MATERIAL)=([^\x00|\r\n]+)").Cast<Match>().GroupBy(m => m.Groups[1].Value);
                 int count = 0;
@@ -219,13 +249,27 @@ static class Import
                     if (V("TYPE") is not ("1" or "2"))
                         continue;
                     var height = V("HEIGHT");
-                    if (height.EndsWith("mil", StringComparison.OrdinalIgnoreCase))
-                        height = (Num(height[..^3], 0) * .0254).ToString("0.####") + " мм";
-                    vars["layer" + (++count)] = (V("MATERIAL") + " " + height).Trim();
+                    if (height != "" && MaterialCatalog.Millimeters(height) > 0)
+                        height = MaterialCatalog.Millimeters(height).ToString("0.###") + " мм";
+                    string kind = V("TYPE") == "1" ? "Ядро" : "Препрег";
+                    AddLayer(vars, ++count, kind, V("MATERIAL"), height);
+                    vars["_stacklayer" + count] = layer.Key + ":1";
                 }
 
-                if (count > 0)
-                    vars["_multilayer"] = count > 1 ? "true" : "false";
+                var copper = Regex.Matches(pcb, @"(?i)V9_STACK_LAYER(\d+)_(?:COPTHICK|COPPERTHICKNESS|COPPERTHICK)=([\d.,]+)\s*(mm|mil|um|мкм|µm|μm)?")
+                    .Where(m => Num(m.Groups[2].Value, 0) > 0)
+                    .DistinctBy(m => m.Groups[1].Value).ToArray();
+                foreach (var foil in copper)
+                {
+                    var size = MaterialCatalog.Millimeters(foil.Groups[2].Value + foil.Groups[3].Value);
+                    AddLayer(vars, ++count, "Фольга", "", size.ToString("0.###") + " мм");
+                    vars["_stacklayer" + count] = foil.Groups[1].Value + ":0";
+                }
+                // При отсутствии медных слоёв в записи оцениваем число проводников по диэлектрикам.
+                if (copper.Length > 0)
+                    vars["_multilayer"] = copper.Length >= 3 ? "true" : "false";
+                else if (count > 0)
+                    vars["_multilayer"] = count >= 2 ? "true" : "false";
             }
 
             if (!doc.EndsWith(".schdoc", StringComparison.OrdinalIgnoreCase))
@@ -297,6 +341,9 @@ static class Import
             p.SetAttributeValue("variant", variant);
             if (options != null)
                 p.Add(new XElement(options));
+            if (prefs.Element("Settings") is { } settings)
+                p.Element("Settings").ReplaceWith(new XElement(settings));
+            EnsureBoardList(p);
             SetBoardType(p, Get(data, "_multilayer"));
             string NumberFor(string key)
             {
@@ -342,7 +389,7 @@ static class Import
 
             if (!parts.HasElements)
                 throw new InvalidDataException("Нет компонентов. Проверьте формат схемы и поле позиционного обозначения.");
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < Kinds.Length; i++)
             {
                 foreach (var (g, key) in new[]
                 {
@@ -356,14 +403,14 @@ static class Import
 
                 )
                     p.Graph(i, g).SetAttributeValue("value", Get(data, key));
-                var number = i == 1 ? board : product;
+                var number = BoardDocument(i) ? board : product;
                 if (i != 0)
                     p.Graph(i, "25").SetAttributeValue("value", product);
-                var title = Field(data, i == 1 ? "pcbName" : "title");
+                var title = Field(data, BoardDocument(i) ? "pcbName" : "title");
                 p.Graph(i, "2").SetAttributeValue("value", number == "" ? "" : number + Codes[i]);
                 var documentTitle = title + " " + Get(data, "TitleStr2");
                 if (title == "")
-                    documentTitle = i == 1 ? "Печатная плата" : Path.GetFileNameWithoutExtension(path);
+                    documentTitle = BoardDocument(i) ? "Печатная плата" : Path.GetFileNameWithoutExtension(path);
                 p.Graph(i, "1a").SetAttributeValue("value", documentTitle);
             }
 
@@ -377,18 +424,16 @@ static class Import
                 p.Doc(i).Add(r);
             }
 
-            p.Doc(0).Add(AssemblyDrawing(product));
-            foreach (int i in new[]
-            {
-                2,
-                3
-            }
+            Templates.Fill(p, prefs, product, board);
+            string section = Get(data, "_multilayer") == "true" ? "3" : "4";
+            Add(0, "pcb", ("section", section), ("name", "Печатная плата"), ("position", "Авто"), ("quantity", "1"), ("designation", board));
 
-            )
-                Add(0, Kinds[i], ("section", "1"), ("name", Names[i]), ("designation", p.Graph(i, "2").A("value")), ("format", i == 3 ? "А3" : "А4"));
-            Add(0, "pcb", ("section", "4"), ("name", "Печатная плата"), ("position", "Авто"), ("quantity", "1"), ("designation", board));
-            foreach (var layer in data.Where(k => Regex.IsMatch(k.Key, @"^layer\d+$")).GroupBy(k => k.Value))
-                Add(1, layer.First().Key, ("section", "7"), ("name", layer.Key), ("quantity", layer.Count().ToString()));
+            var materials = MaterialCatalog.Resolve(data, prefs, options);
+            foreach (var group in materials.GroupBy(item => (item.Id, item.Name)))
+            {
+                Add(1, group.First().Key, ("section", "7"), ("name", group.Key.Name),
+                    ("quantity", group.Count().ToString()));
+            }
             var sorted = parts.Elements().Where(e => profile.B("includeDnp") || !e.B("dnp")).OrderBy(e => Regex.Replace(e.A("id"), @"\d+", n => n.Value.PadLeft(8, '0')));
             string prev = null;
             foreach (var batch in sorted.GroupBy(e => (e.A("group"), e.A("name"), e.A("supplier"), e.A("note"), e.A("document"))))
@@ -415,11 +460,18 @@ static class Import
                 // Some libraries store both roles in one property (e.g. DOC).
                 if (string.Equals(document, supplier, StringComparison.OrdinalIgnoreCase))
                     document = "";
-                string caption = string.Join(" ", new[] { f.A("name"), document, options.B("appendSupplier", false) ? supplier : "" }
-                    .Where(v => v != "").Distinct(StringComparer.OrdinalIgnoreCase));
-                Add(2, ids, ("designator", ids), ("document", f.A("document")), ("name", caption), ("quantity", n), ("note", f.A("note")));
-                Add(0, ids, ("section", "6"), ("document", f.A("document")), ("name", (group + " " + caption).Trim()), ("position", "Авто"), ("quantity", n), ("note", ids));
-                Add(3, ids, ("name", f.A("name")), ("supplier", f.A("supplier")), ("document", f.A("document")), ("quantityIzdelie", n), ("quantityTotal", n), ("note", f.A("note")));
+                if (document.Equals(f.A("name"), StringComparison.OrdinalIgnoreCase))
+                    document = "";
+                string vendor = options.B("appendSupplier") ? supplier : "";
+                string specName = Templates.Caption(prefs, 0, f, document, vendor);
+                string elementName = Templates.Caption(prefs, 2, f, document, vendor);
+                string purchaseName = Templates.Caption(prefs, 3, f, f.A("document"), supplier);
+                Add(2, ids, ("designator", ids), ("document", f.A("document")), ("name", elementName),
+                    ("quantity", n), ("note", f.A("note")));
+                Add(0, ids, ("section", "6"), ("document", f.A("document")), ("name", specName),
+                    ("position", "Авто"), ("quantity", n), ("note", ids));
+                Add(3, ids, ("name", purchaseName), ("supplier", supplier), ("document", f.A("document")),
+                    ("quantityIzdelie", n), ("quantityTotal", n), ("note", f.A("note")));
             }
 
             result.Add(p);
@@ -428,23 +480,15 @@ static class Import
         return result;
     }
 
-    public static XElement AssemblyDrawing(string number)
-    {
-        var row = new XElement("Row", new XAttribute("origin", "AssemblyDrawing"),
-            new XAttribute("section", 1), new XAttribute("format", "А2"),
-            new XAttribute("designation", string.IsNullOrWhiteSpace(number) ? "" : Code(number) + "СБ"),
-            new XAttribute("name", "Сборочный чертёж"));
-        row.SetAttributeValue("baseline", string.Join("¦", row.Attributes().Select(a => a.Value)));
-        return row;
-    }
-
     public static void SetBoardType(XElement project, string multilayer)
     {
         if (!bool.TryParse(multilayer, out bool multi))
             return;
-        project.Child("Settings").SetElementValue("IsPcbMultilayer", multi);
-        if (!multi)
-            project.Config(1).SetAttributeValue("exportEnabled", false);
+        var settings = project.Child("Settings");
+        bool wasSimple = settings.Element("IsPcbMultilayer")?.Value == "false";
+        settings.SetElementValue("IsPcbMultilayer", multi);
+        if (!multi || wasSimple)
+            project.Config(1).SetAttributeValue("exportEnabled", multi);
     }
 
     static string Describe(XElement r) => string.Join(" • ", r.Attributes().Where(a => Labels.ContainsKey(a.Name.LocalName) && a.Value != "").Select(a => a.Value));
@@ -453,7 +497,7 @@ static class Import
     {
         if (incoming.Element("ImportOptions") != null)
         {
-            for (int j = 0; j < 5; j++)
+            for (int j = 0; j < Kinds.Length; j++)
                 foreach (var graph in j == 0 ? new[] { "2" } : new[] { "2", "25" })
                 {
                     var value = incoming.Graph(j, graph).A("value");
@@ -465,10 +509,11 @@ static class Import
                         () => old.Graph(docIndex, graph).SetAttributeValue("value", value));
                 }
         }
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < Kinds.Length; i++)
         {
             var target = old.Doc(i);
             var rows = incoming.Doc(i).Elements("Row").ToList();
+            bool specification = i < 2;
             foreach (var r in target.Elements("Row").Where(e => e.A("origin") != ""))
             {
                 var other = rows.FirstOrDefault(e => e.A("origin") == r.A("origin"));
@@ -502,6 +547,14 @@ static class Import
                 {
                     if (assembly)
                         target.AddFirst(new XElement(row));
+                    else if (specification && row.N("section") == 1)
+                    {
+                        var firstPart = target.Elements("Row").FirstOrDefault(r => r.N("section") != 1);
+                        if (firstPart == null)
+                            target.Add(new XElement(row));
+                        else
+                            firstPart.AddBeforeSelf(new XElement(row));
+                    }
                     else
                         target.Add(new XElement(row));
                 });

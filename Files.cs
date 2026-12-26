@@ -2,7 +2,7 @@ partial class Editor
 {
     async Task<string> Pick(string title, params string[] patterns)
     {
-        var res = await StorageProvider.OpenFilePickerAsync(new()
+        var res = await ActiveDialog().StorageProvider.OpenFilePickerAsync(new()
         {
             Title = title,
             AllowMultiple = false,
@@ -13,10 +13,14 @@ partial class Editor
 
     async Task<string> Destination(string name, string ext)
     {
-        var file = await StorageProvider.SaveFilePickerAsync(new()
+        var file = await ActiveDialog().StorageProvider.SaveFilePickerAsync(new()
         {
             SuggestedFileName = name,
             DefaultExtension = ext,
+            FileTypeChoices = [new FilePickerFileType(ext == "xml" ? "XML" : "Проект DocGOST2")
+            {
+                Patterns = ["*." + ext]
+            }],
             ShowOverwritePrompt = true
         });
         return file?.TryGetLocalPath();
@@ -142,6 +146,8 @@ partial class Editor
                 return;
 
             target = ProjectPath(selected);
+            if (selected.EndsWith(".DocGOST.DocGOST2", StringComparison.OrdinalIgnoreCase))
+                target = ProjectPath(Path.ChangeExtension(selected, null));
             // Диалог проверяет перезапись только для имени, введённого пользователем.
             if (target != selected && File.Exists(target))
             {
@@ -241,7 +247,7 @@ partial class Editor
             }
         }
         var options = await ChooseImportOptions(source, profile);
-        if (options == null)
+        if (options == null || !await ChooseMaterials(source, prefs, options))
         {
             status.Text = "Импорт отменён";
             return;
@@ -298,9 +304,23 @@ partial class Editor
         Refresh();
     }
 
+    async Task<bool> ConfirmLongNames(IEnumerable<string> warnings)
+    {
+        var lines = warnings.ToArray();
+        if (lines.Length == 0)
+            return true;
+        var body = Stack(Label("Наименование занимает 3 строки или больше в одной ячейке. Шрифт будет уменьшен.", 16),
+            Label("В «Параметрах листов» выберите «Продолжить в строках ниже» или сократите текст. Ширину граф можно изменить в настройках программы."),
+            new Separator(), Label(string.Join("\n\n", lines)));
+        body.MaxWidth = 680;
+        return await Dialog("Мелкий текст в спецификации", body, "Продолжить", 760, 440);
+    }
+
     async Task Preview()
     {
-        using var layout = new Layout(new XElement(P), index);
+        using var layout = new Layout(new XElement(P), index, NameExtra);
+        if (!await ConfirmLongNames(layout.NameWarnings()))
+            return;
         layout.Plan();
         var image = new Image
         {
@@ -358,16 +378,27 @@ partial class Editor
         var warnings = new List<string>();
         var outputs = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var snapshot = new XElement(P);
+        double extra = NameExtra;
+        var longNames = new List<string>();
+        for (int i = 0; i < 2; i++)
+        {
+            if (!snapshot.Config(i).B("exportEnabled", true))
+                continue;
+            using var spec = new Layout(snapshot, i, extra);
+            longNames.AddRange(spec.NameWarnings());
+        }
+        if (!await ConfirmLongNames(longNames))
+            return;
         var template = pattern.Text;
         int exportMode = mode.SelectedIndex;
         status.Text = "Формирование PDF…";
         await Task.Run(() =>
         {
-            for (int j = 0; j < 5; j++)
+            for (int j = 0; j < Kinds.Length; j++)
             {
                 if (!snapshot.Config(j).B("exportEnabled", true))
                     continue;
-                using var layout = new Layout(snapshot, j);
+                using var layout = new Layout(snapshot, j, extra);
                 layout.Plan();
                 var data = layout.Render();
                 files.Add((Names[j], data));
