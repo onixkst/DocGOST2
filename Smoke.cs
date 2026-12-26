@@ -9,6 +9,43 @@ partial class Editor
 
     public async Task Smoke(string file)
     {
+        // Проверка настроек и размеров страниц не должна менять настройки пользователя.
+        w.PreferencesFile = Path.Combine(Path.GetTempPath(), $"DocGOST2-smoke-{Guid.NewGuid():N}.xml");
+        try
+        {
+            await RunSmoke(file);
+        }
+        finally
+        {
+            File.Delete(w.PreferencesFile);
+            File.Delete(w.PreferencesFile + ".bak");
+        }
+    }
+
+    async Task RunSmoke(string file)
+    {
+        if (file == "settings")
+        {
+            var task = Preferences();
+            await Task.Delay(450);
+            var dialog = OwnedWindows.Single();
+            var tabs = dialog.GetVisualDescendants().OfType<TabControl>().Single();
+            for (int i = 0; i < tabs.ItemCount; i++)
+            {
+                tabs.SelectedIndex = i;
+                await Task.Delay(150);
+                Capture(dialog, $"settings-{i}.png");
+            }
+            dialog.Close(true);
+            await task;
+            var project = ProjectSettings();
+            await Task.Delay(300);
+            var window = OwnedWindows.Single();
+            Capture(window, "project.png");
+            window.Close(false);
+            await project;
+            return;
+        }
         if (file == "about")
         {
             foreach (var dark in new[] { false, true })
@@ -135,7 +172,20 @@ partial class Editor
             settingsWindow.Close(false);
             await pageTask;
         }
-        for (index = 0; index < 5; index++)
+        for (int j = 0; j < 105; j++)
+            D.Add(new XElement("Row"));
+        Refresh();
+        foreach (var size in PageSizes)
+        {
+            var selector = pager.GetVisualDescendants().OfType<ComboBox>().Single();
+            selector.SelectedIndex = Array.IndexOf(PageSizes, size);
+            await Task.Delay(100);
+            Page(1);
+            if (BatchSize != size || offset != size)
+                throw new Exception("Pagination " + size);
+            Page(-1);
+        }
+        for (index = 0; index < Kinds.Length; index++)
         {
             Refresh();
             int n = D.Elements("Row").Count();

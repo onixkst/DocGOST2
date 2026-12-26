@@ -88,18 +88,37 @@ partial class Editor
         {
             var v = g == "2" ? Code(ed.Text) : ed.Text;
             P.Graph(index, g).SetAttributeValue("value", v);
-            if (g == "2" && (index == 0 || (sync.IsChecked == true && index != 1)))
+            if (g == "2")
             {
-                var number = v;
+                string number = v;
                 if (Codes[index] != "" && number.EndsWith(Codes[index]))
                     number = number[..^Codes[index].Length];
-                foreach (var drawing in P.Doc(0).Elements("Row").Where(r => r.A("origin") == "AssemblyDrawing" && !r.B("edited")).ToList())
-                    drawing.ReplaceWith(Import.AssemblyDrawing(number));
+                for (int doc = 0; doc < Kinds.Length; doc++)
+                {
+                    if (BoardDocument(doc) != BoardDocument(index))
+                        continue;
+                    if (doc != index && sync.IsChecked != true && !(index == 1 && doc == 5))
+                        continue;
+                    foreach (var row in P.Doc(doc).Elements("Row"))
+                    {
+                        bool template = row.Attribute("code") != null && row.A("origin") != "";
+                        if (!row.B("edited") && (template || row.A("origin") == "AssemblyDrawing"))
+                            Templates.SetNumber(row, number);
+                    }
+                }
+                if (index == 1)
+                {
+                    P.Graph(5, "2").SetAttributeValue("value", number == "" ? "" : number + "ВН");
+                    foreach (var row in P.Doc(0).Elements("Row").Where(r => r.A("origin") == "pcb" && !r.B("edited")))
+                        row.SetAttributeValue("designation", number);
+                }
             }
             if (sync.IsChecked == true)
-                for (int j = 0; j < 5; j++)
+                for (int j = 0; j < Kinds.Length; j++)
                 {
-                    if (j == index || g == "1b" || g is "2" or "1a" && (j == 1 || index == 1))
+                    if (j == index || g == "1b")
+                        continue;
+                    if ((g == "2" || g == "1a") && BoardDocument(j) != BoardDocument(index))
                         continue;
                     var num = v;
                     if (g == "2" && Codes[index] != "" && v.EndsWith(Codes[index]))
@@ -143,11 +162,22 @@ partial class Editor
         ExplainRegistration();
         var pe = Check("ВН по образцу ПЭ3", C.B("likePE"));
         var actual = Label("");
-        var box = Stack(Label(Names[index], 17), Field("Формат", fmt), Field("Номер первого листа", start), Field("Длинный текст", wrap), Label("«Как в проекте» следует общим настройкам в разделе «Шрифты и переносы». Остальные варианты действуют только для этого документа.", 13), Field("Высота строки, мм", height), actual, Field("Лист регистрации изменений", register), Field("Минимум основных листов", threshold), regHint, Label("Пустые поля высоты и резерва используют значения проекта.", 13));
+        var box = Stack(Label(Names[index], 17), Field("Формат", fmt), Field("Номер первого листа", start), Field("Длинный текст", wrap), Label("«Как в проекте» следует общим настройкам в разделе «Настройки проекта». Остальные варианты действуют только для этого документа.", 13), Field("Высота строки, мм", height), actual, Field("Лист регистрации изменений", register), Field("Минимум основных листов", threshold), regHint, Label("Пустые поля высоты и резерва используют значения проекта.", 13));
         box.MaxWidth = 625;
-        if (index == 4)
+        if (index >= 4)
             box.Children.Add(pe);
         var nums = new Dictionary<string, TextBox>();
+        void Override(string key, string title, int defaultValue)
+        {
+            var input = Input(C.A(key));
+            input.Watermark = "Как в проекте — " + S.N(key, defaultValue);
+            nums[key] = input;
+            box.Children.Add(Field(title, input));
+        }
+        if (index <= 2)
+            Override("sectionGap", index == 2 ? "Между категориями, строк" : "Между разделами, строк", 1);
+        if (index < 2)
+            Override("notesGap", "Перед примечаниями, строк", 3);
         foreach (var pair in new[]
         {
             ("firstTop", "Первый лист • сверху"),
@@ -159,6 +189,7 @@ partial class Editor
         )
         {
             var t = Input(C.A(pair.Item1));
+            t.Watermark = "Как в проекте — " + S.Element("ReserveRows").A(pair.Item1.EndsWith("Top") ? "top" : "bottom", "0");
             nums[pair.Item1] = t;
             box.Children.Add(Field(pair.Item2, t));
         }
@@ -174,8 +205,8 @@ partial class Editor
             cfg.SetAttributeValue("register", register.SelectedIndex == 0 ? null : register.SelectedIndex == 1);
             cfg.SetAttributeValue("threshold", threshold.Text == "" ? null : Number(threshold, 1));
             foreach (var (k, t) in nums)
-                cfg.SetAttributeValue(k, t.Text == "" ? null : Number(t));
-            if (index == 4)
+                cfg.SetAttributeValue(k, string.IsNullOrWhiteSpace(t.Text) ? null : Number(t, 0, 99));
+            if (index >= 4)
                 cfg.SetAttributeValue("likePE", pe.IsChecked);
             using var l = new Layout(x, index);
             actual.Text = $"Фактически   {l.Grid(true).height:0.###} мм / {l.Grid(false).height:0.###} мм";
@@ -203,7 +234,7 @@ partial class Editor
         }
     }
 
-    async Task Fonts()
+    async Task ProjectSettings()
     {
         var f = S.Child("Font");
         var path = Input(f.A("source"));
@@ -232,7 +263,13 @@ partial class Editor
         var add = Check("Лист регистрации изменений", reg.B("addToList", true));
         var n = Input(reg.A("startingFromPage", "1"));
         var extra = Check("Графа 30 над основной надписью", S.B("drawGraf30", true));
-        var box = Stack(Label("Для всего проекта", 17), extra, Field("Перенос", wrap), Field("Высота, мм (0 — авто)", h), Field("Резерв сверху", top), Field("Резерв снизу", bottom), add, Field("Минимум листов", n), new Separator(), Field("Системные шрифты", fonts), Row(system, italic), Field("Имя или путь", Row(path, choose)), Label("Пустое поле — GOST_A.TTF. Размеры указаны в мм."));
+        var gap = Input(S.A("sectionGap", "1"));
+        var notes = Input(S.A("notesGap", "3"));
+        var clear = Check("Сбросить индивидуальные переносы, высоты, отступы и регистрацию", false);
+        var box = Stack(Label("Общие параметры документов", 17),
+            Label("Параметры листов отдельного документа имеют приоритет.", 13), clear,
+            Field("Между разделами и категориями, строк", gap),
+            Field("Перед примечаниями, строк", notes), extra, Field("Перенос", wrap), Field("Высота, мм (0 — авто)", h), Field("Резерв сверху", top), Field("Резерв снизу", bottom), add, Field("Минимум листов", n), new Separator(), Field("Системные шрифты", fonts), Row(system, italic), Field("Имя или путь", Row(path, choose)), Label("Пустое поле — GOST_A.TTF. Размеры указаны в мм."));
         var sizes = new Dictionary<string, TextBox>();
         foreach (var pair in new[]
         {
@@ -256,7 +293,7 @@ partial class Editor
             foreach (var (k, t) in sizes)
                 t.Text = k == "TitleBlockLarge" ? "5" : "3.5";
         }));
-        if (!await Dialog("Шрифты и переносы", box, "Сохранить", 735, 705))
+        if (!await Dialog("Настройки проекта", box, "Сохранить", 735, 705))
             return;
         var x = new XElement(P);
         var s = x.Child("Settings");
@@ -266,6 +303,16 @@ partial class Editor
         font.SetAttributeValue("italic", italic.IsChecked);
         foreach (var (k, t) in sizes)
             font.SetElementValue(k, Mm(t, 1, 20));
+        s.SetAttributeValue("sectionGap", Number(gap, 0, 99));
+        s.SetAttributeValue("notesGap", Number(notes, 0, 99));
+        if (clear.IsChecked == true)
+        {
+            string[] keys = ["height", "wrap", "register", "threshold", "firstTop", "firstBottom",
+                "nextTop", "nextBottom", "sectionGap", "notesGap"];
+            foreach (var doc in s.Child("Documents").Elements("Document"))
+                foreach (string key in keys)
+                    doc.Attribute(key)?.Remove();
+        }
         s.SetAttributeValue("drawGraf30", extra.IsChecked);
         s.SetElementValue("RowHeight", Mm(h));
         s.SetElementValue("WrapMode", wrap.SelectedIndex == 1 ? "NextRow" : "MultiLineInCell");
@@ -273,7 +320,7 @@ partial class Editor
         s.Child("ReserveRows").SetAttributeValue("bottom", Number(bottom));
         s.Child("RegistrationList").SetAttributeValue("addToList", add.IsChecked);
         s.Child("RegistrationList").SetAttributeValue("startingFromPage", Number(n, 1));
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < Kinds.Length; i++)
         {
             using var l = new Layout(x, i);
             l.Grid(true);
@@ -285,14 +332,154 @@ partial class Editor
         Refresh();
     }
 
+    Control TemplateEditor(int index, XElement list)
+    {
+        var rows = Stack();
+        var box = Stack(Label(index < 2 ? "Шаблон раздела «Документация»" : "Начальные строки ведомости", 17),
+            Label("Для новых проектов и импорта. Код добавляется к номеру изделия или платы.", 13),
+            Label("Изменения попадут в существующий проект только после подтверждения при повторном импорте.", 13),
+            rows);
+        void Draw()
+        {
+            rows.Children.Clear();
+            var header = Row();
+            var columns = new List<(string key, string title, int width)>();
+            if (index < 2)
+                columns.Add(("format", "Формат", 76));
+            columns.Add(("code", "Код", 80));
+            columns.Add(("name", "Наименование", 290));
+            columns.Add(("note", "Примечание", 155));
+            foreach (var column in columns)
+            {
+                var title = Label(column.title, 13);
+                title.Width = column.width;
+                header.Children.Add(title);
+            }
+            rows.Children.Add(header);
+            foreach (var item in list.Elements("Item"))
+            {
+                var line = Row();
+                foreach (var column in columns)
+                {
+                    var input = Input(item.A(column.key), column.width);
+                    input.TextChanged += (_, _) => item.SetAttributeValue(column.key, input.Text.Trim());
+                    line.Children.Add(input);
+                }
+                line.Children.Add(Button("↑", () =>
+                {
+                    var previous = item.ElementsBeforeSelf().LastOrDefault();
+                    if (previous == null)
+                        return;
+                    item.Remove();
+                    previous.AddBeforeSelf(item);
+                    Draw();
+                }));
+                line.Children.Add(Button("↓", () =>
+                {
+                    var next = item.ElementsAfterSelf().FirstOrDefault();
+                    if (next == null)
+                        return;
+                    item.Remove();
+                    next.AddAfterSelf(item);
+                    Draw();
+                }));
+                line.Children.Add(Button("Удалить", () =>
+                {
+                    item.Remove();
+                    Draw();
+                }));
+                rows.Children.Add(line);
+            }
+        }
+        Draw();
+        box.Children.Add(Row(Button("+ Строка", () =>
+        {
+            list.Add(Templates.Item(index < 2 ? "А4" : "", "", ""));
+            Draw();
+        }), Button("Вернуть исходный шаблон", () =>
+        {
+            list.ReplaceNodes(Templates.List(null, index).Elements());
+            Draw();
+        })));
+        return box;
+    }
+
     async Task Preferences()
     {
         var dark = Check("Тёмная тема", Pref.B("dark"));
         var interval = Input(Pref.A("interval", "2"));
-        var use = Check("Параметры этого проекта по умолчанию", false);
-        if (await Dialog("Настройки программы", Stack(dark, Field("Автосохранение, мин", interval), use, Label(w.PreferencesFile)), "Сохранить", 630, 350))
+        var use = Check("Использовать параметры текущего проекта для новых проектов", false);
+        var general = Stack(Label("Интерфейс и файлы", 17), dark, Field("Автосохранение, мин", interval),
+            use, Label(w.PreferencesFile, 13), new Separator(), Label("Импорт САПР", 17),
+            Async("Профили импорта", Profiles));
+
+        var materials = Stack(Label("Наименования материалов печатной платы", 17),
+            Label("Доступны {материал} и {толщина}. Толщина включает единицу измерения.", 13));
+        var patterns = new Dictionary<string, TextBox>();
+        foreach (var (kind, pattern) in Templates.Materials)
         {
-            Pref.SetAttributeValue("interval", Number(interval, 1, 1440));
+            var input = Input(Pref.Element("Materials").A(kind, pattern), 390);
+            materials.Children.Add(Field(kind, input));
+            patterns[kind] = input;
+        }
+        materials.Children.Add(Button("Вернуть исходные названия", () =>
+        {
+            foreach (var (kind, input) in patterns)
+                input.Text = Templates.Materials[kind];
+        }));
+
+        var components = Stack(Label("Наименование компонента при импорте", 17),
+            Label("Поля шаблона — {группа}, {имя}, {документ}, {поставщик}.", 13),
+            Label("В спецификации и ПЭ3 поставщик зависит от выбора при импорте. В ВП он всегда есть в отдельной графе.", 13));
+        var captions = new Dictionary<string, TextBox>();
+        foreach (var (key, pattern) in Templates.Captions)
+        {
+            var input = Input(Pref.Element("Captions").A(key, pattern), 460);
+            captions[key] = input;
+            components.Children.Add(Field(Names[Array.IndexOf(Kinds, key)], input));
+        }
+        components.Children.Add(Button("Вернуть исходные шаблоны", () =>
+        {
+            foreach (var (key, input) in captions)
+                input.Text = Templates.Captions[key];
+        }));
+
+        var lists = new Dictionary<int, XElement>();
+        var pages = new List<TabItem> { new() { Content = general } };
+        foreach (int i in new[] { 0, 1, 4, 5 })
+        {
+            lists[i] = Templates.List(Pref, i);
+            pages.Add(new TabItem { Content = TemplateEditor(i, lists[i]) });
+        }
+        pages.Add(new TabItem { Content = materials });
+        pages.Add(new TabItem { Content = components });
+        string[] titles = ["Общие", "Спецификация", "Спец. ПП", "ВН", "ВН ПП", "Материалы", "Компоненты"];
+        for (int i = 0; i < pages.Count; i++)
+        {
+            pages[i].Header = Label(titles[i], 15);
+            pages[i].Padding = new Thickness(9, 8);
+        }
+        var tabs = new TabControl { ItemsSource = pages, Width = 805, SelectedIndex = 0 };
+        if (await Dialog("Настройки программы", tabs, "Сохранить", 885, 610))
+        {
+            int minutes = Number(interval, 1, 1440);
+            foreach (var list in lists.Values)
+            {
+                var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var row in list.Elements())
+                {
+                    if (string.IsNullOrWhiteSpace(row.A("name")))
+                        throw new FormatException("Укажите название строки шаблона.");
+                    if (row.A("code") != "" && !codes.Add(row.A("code")))
+                        throw new FormatException("Код повторяется в шаблоне: " + row.A("code"));
+                }
+            }
+            foreach (var (key, input) in captions)
+                Pref.Child("Captions").SetAttributeValue(key, string.IsNullOrWhiteSpace(input.Text) ? null : input.Text.Trim());
+            Pref.Child("Templates").ReplaceNodes(lists.Values);
+            foreach (var (kind, input) in patterns)
+                Pref.Child("Materials").SetAttributeValue(kind, input.Text.Trim());
+            Pref.SetAttributeValue("interval", minutes);
             Pref.SetAttributeValue("dark", dark.IsChecked);
             if (use.IsChecked == true)
             {
@@ -302,6 +489,7 @@ partial class Editor
 
             w.SavePrefs();
             ApplyTheme();
+            Refresh();
         }
     }
 }

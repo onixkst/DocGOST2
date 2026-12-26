@@ -6,11 +6,13 @@ using Microsoft.Data.Sqlite;
 
 static class Model
 {
-    public static readonly string[] Kinds = ["Specification", "PcbSpecification", "Perechen", "Vedomost", "VedomostNaNositelyakh"];
-    public static readonly string[] Names = ["Спецификация", "Спецификация на ПП", "Перечень элементов", "Ведомость покупных изделий", "Ведомость документов на носителях данных"];
-    public static readonly string[] Codes = ["", "", "ПЭ3", "ВП", "ВН"];
+    public static string DataDir => Path.Combine(AppContext.BaseDirectory, "Data");
+    public static bool BoardDocument(int i) => i is 1 or 5;
+    public static readonly string[] Kinds = ["Specification", "PcbSpecification", "Perechen", "Vedomost", "VedomostNaNositelyakh", "PcbVedomostNaNositelyakh"];
+    public static readonly string[] Names = ["Спецификация", "Спецификация на ПП", "Перечень элементов", "Ведомость покупных изделий", "Ведомость документов на носителях данных", "Ведомость документов на носителях данных ПП"];
+    public static readonly string[] Codes = ["", "", "ПЭ3", "ВП", "ВН", "ВН"];
     public static readonly string[] Columns = ["format zone position designation name quantity note", "format zone position designation name quantity note", "designator name quantity note", "designator name kod document supplier supplierRef belongs quantityIzdelie quantityComplects quantityRegul quantityTotal note", "position designation name note"];
-    public static string[] Fields(int i, XElement cfg) => Columns[i == 4 && cfg.B("likePE") ? 2 : i].Split();
+    public static string[] Fields(int i, XElement cfg) => Columns[i >= 4 ? (cfg.B("likePE") ? 2 : 4) : i].Split();
     public static readonly Dictionary<string, string> Labels = new()
     {
         ["format"] = "Формат",
@@ -64,10 +66,10 @@ static class Model
     public static XElement New()
     {
         var p = XElement.Parse("""<Project formatVersion="2"><Settings><WrapMode>MultiLineInCell</WrapMode><RowHeight>0</RowHeight><ReserveRows top="0" bottom="0"/><RegistrationList addToList="true" startingFromPage="1"/><Font source="" italic="true"><TableText>3.5</TableText><TableHeader>3.5</TableHeader><TitleBlockText>3.5</TitleBlockText><TitleBlockLarge>5</TitleBlockLarge><SectionHeader>3.5</SectionHeader></Font></Settings></Project>""");
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < Kinds.Length; i++)
         {
             var c = p.Config(i);
-            c.SetAttributeValue("exportEnabled", true);
+            c.SetAttributeValue("exportEnabled", i != 5);
             c.SetAttributeValue("paper", i == 3 ? "A3Landscape" : "A4Portrait");
             c.SetAttributeValue("startPage", 1);
             p.Stamp(i);
@@ -90,6 +92,7 @@ static class Model
 
     public static string ProjectPath(string path)
     {
+        path = path.TrimEnd(' ', '.');
         if (IsProjectPath(path))
             return path;
         if (path.EndsWith(".DocGOST", StringComparison.OrdinalIgnoreCase))
@@ -122,7 +125,25 @@ static class Model
 
         foreach (var a in x.Descendants("Row").Attributes("designation").Concat(x.Descendants("Field").Where(f => f.A("graph") is "2" or "25").Attributes("value")))
             a.Value = Code(a.Value);
+        foreach (var project in x.DescendantsAndSelf("Project"))
+            EnsureBoardList(project);
         return x;
+    }
+
+    public static void EnsureBoardList(XElement project)
+    {
+        var config = project.Config(5);
+        if (config.Attribute("exportEnabled") == null)
+            config.SetAttributeValue("exportEnabled", false);
+        project.Doc(5);
+        var stamp = project.Stamp(5);
+        if (stamp.HasElements)
+            return;
+        var source = project.Stamp(1);
+        stamp.Add(source.Elements("Field").Where(f => f.A("graph") != "1b").Select(f => new XElement(f)));
+        var number = project.Graph(1, "2").A("value");
+        if (number != "")
+            project.Graph(5, "2").SetAttributeValue("value", number + "ВН");
     }
 
     public static void Save(XElement root, string path, bool backup = false, bool createOnly = false)
@@ -228,7 +249,7 @@ static class Model
                     s.Element("RegistrationList").SetAttributeValue("addToList", v);
                     break;
                 case "isStartFromSecondChecked":
-                    for (int i = 0; i < 5; i++)
+                    for (int i = 0; i < Kinds.Length; i++)
                         p.Config(i).SetAttributeValue("startPage", v == "true" ? 2 : 1);
                     break;
                 default:
@@ -237,6 +258,7 @@ static class Model
             }
         }
 
+        EnsureBoardList(p);
         return p;
     }
 }

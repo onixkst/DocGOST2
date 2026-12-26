@@ -17,6 +17,10 @@ partial class Editor
         {
             SuggestedFileName = name,
             DefaultExtension = ext,
+            FileTypeChoices = [new FilePickerFileType(ext == "xml" ? "XML" : "Проект DocGOST2")
+            {
+                Patterns = ["*." + ext]
+            }],
             ShowOverwritePrompt = true
         });
         return file?.TryGetLocalPath();
@@ -142,6 +146,8 @@ partial class Editor
                 return;
 
             target = ProjectPath(selected);
+            if (selected.EndsWith(".DocGOST.DocGOST2", StringComparison.OrdinalIgnoreCase))
+                target = ProjectPath(Path.ChangeExtension(selected, null));
             // Диалог проверяет перезапись только для имени, введённого пользователем.
             if (target != selected && File.Exists(target))
             {
@@ -363,7 +369,7 @@ partial class Editor
         status.Text = "Формирование PDF…";
         await Task.Run(() =>
         {
-            for (int j = 0; j < 5; j++)
+            for (int j = 0; j < Kinds.Length; j++)
             {
                 if (!snapshot.Config(j).B("exportEnabled", true))
                     continue;

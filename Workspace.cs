@@ -3,7 +3,10 @@ class Workspace
     public XElement Project = New(), Preferences;
     public string FileName = "", Saved = "", PreferencesFile;
     public bool Dirty => Saved != Project.ToString(SaveOptions.DisableFormatting);
-    public string Recovery { get; private set; }
+    public string Recovery
+    {
+        get; private set;
+    }
     readonly string applicationDir;
     readonly string recoveryDir;
     string preferredCopy;
@@ -142,7 +145,7 @@ class Workspace
         var fallback = Path.Combine(ProfileDir, "settings.xml");
         if (!File.Exists(PreferencesFile) && File.Exists(fallback))
             PreferencesFile = fallback;
-        Preferences = XElement.Load(Path.Combine(dir, "defaults.xml"));
+        Preferences = XElement.Load(Path.Combine(DataDir, "defaults.xml"));
         try
         {
             if (File.Exists(PreferencesFile))
@@ -197,10 +200,11 @@ class Workspace
     public XElement Blank()
     {
         var p = New();
-        p.Doc(0).Add(Import.AssemblyDrawing(""));
+        Templates.Fill(p, Preferences, "", "");
         p.Child("Settings").SetAttributeValue("drawGraf30", Preferences.Elements("Option").FirstOrDefault(e => e.A("key") == "drawGraf30").B("value", true));
         if (Preferences.Element("Settings") is { } s)
             p.Element("Settings").ReplaceWith(new XElement(s));
+        EnsureBoardList(p);
         return p;
     }
 
@@ -251,6 +255,7 @@ class Workspace
 
     public void Write(string path)
     {
+        path = ProjectPath(path);
         var old = Recovery;
         Save(Project, path, true);
         if (ownedCopy != "" && ownedCopy == CopyId() && !string.Equals(old, path, StringComparison.OrdinalIgnoreCase))

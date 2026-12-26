@@ -17,5 +17,7 @@ elif target is None:
     target = a.source.with_suffix(".xml")
 
 exe = Path(__file__).resolve().with_name("DocGOST2.exe" if os.name=="nt" else "DocGOST2")
+if not exe.exists() and exe.parent.name == "Data":
+    exe = exe.parent.parent / exe.name
 subprocess.run([exe, "convert", a.source, target], check=True)
 print(target)

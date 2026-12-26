@@ -1,5 +1,102 @@
 static class Checks
 {
+    static void Check22(string folder, XElement prefs, string altium, XElement options, Action<bool, string> check)
+    {
+        string basePath = Path.Combine(folder, "stack-test");
+        var templates = new XElement(prefs);
+        templates.Child("Templates").Add(new XElement(Kinds[5], Templates.Item("", "СБ", "Плата")));
+        templates.Child("Materials").SetAttributeValue("Ядро", "Основа {материал} {толщина}");
+        File.WriteAllText(basePath + ".kicad_pro", "{}");
+        File.WriteAllText(basePath + ".kicad_sch", """
+            (kicad_sch (symbol (lib_id "Device:R") (property "Reference" "R1") (property "Value" "1k")))
+            """);
+        File.WriteAllText(basePath + ".kicad_pcb", """
+            (kicad_pcb (layers (0 "F.Cu" signal) (1 "In1.Cu" power) (31 "B.Cu" signal))
+              (setup (stackup (layer "F.Cu" (type "copper") (thickness 0.035))
+                (layer "dielectric 1" (type "core") (material "FR4") (thickness 0.8))
+                (layer "dielectric 2" (type "prepreg") (material "1080") (thickness 0.2)))))
+            """);
+        var profile = new XElement("Profile");
+        templates.Child("Captions").SetAttributeValue("Perechen", "Тест {имя}");
+        var source = Import.Scan(basePath + ".kicad_pro");
+        var project = Import.Build(source, profile, templates, null, options).First();
+        check(project.Doc(0).Elements().Single(r => r.A("origin") == "pcb").N("section") == 3, "Three copper layers");
+        check(project.Doc(2).Elements().Any(r => r.A("name").StartsWith("Тест")), "Component template");
+        var drawing = project.Doc(1).Elements("Row").First();
+        check(drawing.A("designation") == options.A("pcb") + "СБ" && drawing.N("section") == 1, "PCB assembly drawing");
+        check(project.Graph(5, "2").A("value") == options.A("pcb") + "ВН" &&
+            project.Doc(5).Element("Row").A("designation") == options.A("pcb") + "СБ", "Separate PCB list and template");
+        var materials = project.Doc(1).Elements().Select(row => row.A("name")).ToList();
+        check(materials.Contains("Основа FR4 0.8 мм") && materials.Contains("Препрег 1080 0.2 мм")
+            && materials.Contains("Фольга медная 0.035 мм"), "KiCad layer templates");
+        check(!Import.Diff(project, new XElement(project)).Any(), "Idempotent template import");
+        var pcbFile = Path.Combine(folder, "sample.PcbDoc");
+        File.AppendAllText(altium, "[Document2]\nDocumentPath=sample.PcbDoc\n");
+        File.WriteAllText(pcbFile, "|V9_STACK_LAYER1_DIELTYPE=1|V9_STACK_LAYER1_DIELMATERIAL=FR4|V9_STACK_LAYER2_DIELTYPE=2|");
+        var ad = Import.Load(altium, profile, templates).First();
+        check(ad.Doc(0).Elements().Single(r => r.A("origin") == "pcb").N("section") == 3, "Altium multilayer assembly");
+        check(ad.Doc(1).Elements().Any(r => r.A("name") == "Основа FR4"), "Altium material template");
+
+        var test = New();
+        foreach (int i in new[] { 0, 1, 2 })
+        {
+            foreach (int section in new[] { 1, 3 })
+            {
+                if (i == 2)
+                    test.Doc(i).Add(new XElement("Row", new XAttribute("name", "Группа"), new XAttribute("underlined", true)));
+                test.Doc(i).Add(new XElement("Row", new XAttribute("name", "Деталь"), new XAttribute("designator", "R1"), new XAttribute("section", section)));
+            }
+            using var layout = new Layout(test, i);
+            int next = i == 2 ? 2 : 4;
+            foreach (int gap in new[] { 1, 2, 0 })
+            {
+                if (gap == 2)
+                    test.Child("Settings").SetAttributeValue("sectionGap", gap);
+                if (gap == 0)
+                    test.Config(i).SetAttributeValue("sectionGap", gap);
+                layout.Plan();
+                var page = layout.Pages.First();
+                check(page.Skip(next).Take(gap).All(line => line == null) && page[next + gap] != null,
+                    $"Document {i}, separator {gap}");
+            }
+            test.Child("Settings").Attribute("sectionGap")?.Remove();
+        }
+
+        var grouped = New();
+        foreach (var group in new[] { "Конденсатор", "Микросхема" })
+            grouped.Doc(2).Add(new XElement("Row", new XAttribute("group", group), new XAttribute("designator", "D1")));
+        using var legacyList = new Layout(grouped, 2);
+        legacyList.Plan();
+        check(legacyList.Pages[0].Count == 3 && legacyList.Pages[0][1] == null, "Legacy group separator");
+
+        var previous = new XElement(project);
+        previous.Doc(5).Remove();
+        previous.Config(5).Remove();
+        previous.Stamp(5).Remove();
+        EnsureBoardList(previous);
+        check(previous.Graph(5, "2").A("value") == options.A("pcb") + "ВН" &&
+            !previous.Config(5).B("exportEnabled", true), "Board list migration");
+        var notes = New();
+        for (int j = 0; j < 19; j++)
+            notes.Doc(1).Add(new XElement("Row"));
+        notes.Doc(1).Add(new XElement("Note", "Текст"));
+        using var spec = new Layout(notes, 1);
+        spec.Plan();
+        check(spec.Pages.Count == 2 && spec.Pages[1][3].Note && spec.Pages[1][4].Note, "No orphan note heading");
+        notes.Config(1).SetAttributeValue("notesGap", 1);
+        spec.Plan();
+        check(spec.Pages.Count == 1 && spec.Pages[0][20].Note, "Override notes offset");
+        notes.Config(1).SetAttributeValue("notesGap", 3);
+        notes.Doc(1).Add(new XElement("Note", string.Join("\n", Enumerable.Repeat("X", 60))));
+        spec.Plan();
+        check(spec.Pages.SelectMany(page => page).Count(line => line?.Note == true) == 62, "Long notes without loss");
+        var file = Path.Combine(folder, "АБВГ.123456.000");
+        var workspace = new Workspace();
+        workspace.Reset(project, "");
+        workspace.Write(file);
+        check(workspace.FileName == file + ".DocGOST2" && Read(workspace.FileName).Doc(5).HasElements, "Save As with omitted extension");
+    }
+
     public static void Run(string folder)
     {
         void Check(bool ok, string message)
@@ -14,7 +111,7 @@ static class Checks
         Check(Import.FormatReferences(["R1", "C2", "R3"]) == "R1, C2, R3", "Mixed reference prefixes");
         Check(Import.FormatReferences(["R1", "R2"]) == "R1, R2", "Pair of references");
 
-        var prefs = XElement.Load(Path.Combine(AppContext.BaseDirectory, "defaults.xml"));
+        var prefs = XElement.Load(Path.Combine(DataDir, "defaults.xml"));
         var p = Read(Path.Combine(folder, "TEST.docGOST"));
         var sample = Read("source/TEST.v2.DocGOST");
         for (int i = 0; i < 5; i++)
@@ -34,6 +131,7 @@ static class Checks
 
         var recoveryDir = Directory.CreateDirectory(Path.Combine(folder, "restore-tests", Guid.NewGuid().ToString("N"))).FullName;
         var testPath = Path.Combine(recoveryDir, "demo.DocGOST2");
+        Check(ProjectPath("Модуль.") == "Модуль.DocGOST2", "Trailing dot after rename");
         Check(ProjectPath("Модуль") == "Модуль.DocGOST2", "Default project extension");
         Check(ProjectPath("Модуль.docGOST") == "Модуль.DocGOST2", "Replace legacy extension");
         Check(ProjectPath("Модуль.DocGOST2") == "Модуль.DocGOST2", "No duplicate extension");
@@ -117,6 +215,7 @@ static class Checks
         var supplierMap = new XElement(selection);
         supplierMap.SetAttributeValue("supplier", "DOC");
         var without = Import.Build(scan, new XElement("Profile"), prefs, supplierMap, importOptions).First();
+        Check(without.Doc(0).Elements().Single(r => r.A("origin") == "pcb").N("section") == 4, "Two-layer detail");
         Check(!without.Config(1).B("exportEnabled", true) && without.Config(0).B("exportEnabled"), "Two-layer PCB unchecked");
         Check(Enumerable.Range(0, 5).All(i => without.Graph(i, "2").A("value") == (i == 1 ? "ЯМУИ.758724.001" : "АБВГ.468361.003" + Codes[i])) && Enumerable.Range(1, 4).All(i => without.Graph(i, "25").A("value") == "АБВГ.468361.003"), "All project and PCB stamps");
         Check(without.Doc(0).Elements().Single(r => r.A("origin") == "pcb").A("designation") == "ЯМУИ.758724.001", "Board designation");
@@ -132,6 +231,9 @@ static class Checks
         Check(without.Graph(2, "2").A("value") == "НОМЕ.123456.001ПЭ3" && without.Graph(1, "25").A("value") == "НОМЕ.123456.001", "Variable designation on reimport");
         var assembly = without.Doc(0).Elements("Row").First();
         Check(assembly.A("name") == "Сборочный чертёж" && assembly.A("designation") == "НОМЕ.123456.001СБ" && assembly.A("section") == "1", "Assembly drawing on import");
+        var upgraded = new XElement(without);
+        Import.SetBoardType(upgraded, "true");
+        Check(upgraded.Config(1).B("exportEnabled"), "Enable specification when layer count increases");
         var previous = new XElement(without);
         previous.Doc(0).Elements("Row").First().Remove();
         foreach (var change in Import.Diff(previous, without).ToList())
@@ -170,6 +272,7 @@ static class Checks
         File.WriteAllText(Path.Combine(folder, "sample.SchDoc"), "|RECORD=1|CURRENTPARTID=1|RECORD=34|TEXT=R1|NAME=Designator|RECORD=41|TEXT=10k|NAME=Comment|");
         var variants = Import.Load(ad, new XElement("Profile"), prefs);
         Check(variants.Count == 2 && variants[0].Doc(2).HasElements && !variants[1].Doc(2).HasElements, "Altium synthetic");
+        Check22(folder, prefs, ad, importOptions, Check);
         var exact = New();
         for (int j = 0; j < 52; j++)
             exact.Doc(2).Add(new XElement("Row"));
@@ -214,7 +317,7 @@ static class Checks
 
         )
         {
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < Kinds.Length; i++)
             {
                 using var l = new Layout(project, i);
                 l.Plan();
@@ -268,7 +371,7 @@ static class Checks
         t.Doc(0).Add(new XElement("Note", "Пример"));
         using var a1 = new Layout(t, 0);
         a1.Plan();
-        Check(a1.Pages.Count == 2 && a1.Pages[1][0].Note, "Notes");
+        Check(a1.Pages.Count == 2 && a1.Pages[1].Take(3).All(line => line == null) && a1.Pages[1][3].Note, "Notes");
         t.Doc(0).Elements("Note").Remove();
         t.Doc(0).Elements("Row").Last().SetAttributeValue("name", string.Join("\n", Enumerable.Repeat("X", 6)));
         a1.Plan();
