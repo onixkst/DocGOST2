@@ -244,21 +244,19 @@ static class Import
                     if (V("TYPE") is not ("1" or "2"))
                         continue;
                     var height = V("HEIGHT");
-                    if (height.EndsWith("mil", StringComparison.OrdinalIgnoreCase))
-                        height = (Num(height[..^3], 0) * .0254).ToString("0.####") + " мм";
+                    if (height != "" && MaterialCatalog.Millimeters(height) > 0)
+                        height = MaterialCatalog.Millimeters(height).ToString("0.###") + " мм";
                     string kind = V("TYPE") == "1" ? "Ядро" : "Препрег";
                     AddLayer(vars, ++count, kind, V("MATERIAL"), height);
                 }
 
-                var copper = Regex.Matches(pcb, @"(?i)V9_STACK_LAYER(\d+)_(?:COPTHICK|COPPERTHICKNESS|COPPERTHICK)=([\d.,]+)")
+                var copper = Regex.Matches(pcb, @"(?i)V9_STACK_LAYER(\d+)_(?:COPTHICK|COPPERTHICKNESS|COPPERTHICK)=([\d.,]+)\s*(mm|mil|um|мкм|µm|μm)?")
                     .Where(m => Num(m.Groups[2].Value, 0) > 0)
                     .DistinctBy(m => m.Groups[1].Value).ToArray();
                 foreach (var foil in copper)
                 {
-                    string size = foil.Groups[2].Value;
-                    if (pcb.AsSpan(foil.Index + foil.Length).StartsWith("mil", StringComparison.OrdinalIgnoreCase))
-                        size = (Num(size, 0) * .0254).ToString("0.####");
-                    AddLayer(vars, ++count, "Фольга", "", size + " мм");
+                    var size = MaterialCatalog.Millimeters(foil.Groups[2].Value + foil.Groups[3].Value);
+                    AddLayer(vars, ++count, "Фольга", "", size.ToString("0.###") + " мм");
                 }
                 // При отсутствии медных слоёв в записи оцениваем число проводников по диэлектрикам.
                 if (copper.Length > 0)
@@ -423,18 +421,11 @@ static class Import
             string section = Get(data, "_multilayer") == "true" ? "3" : "4";
             Add(0, "pcb", ("section", section), ("name", "Печатная плата"), ("position", "Авто"), ("quantity", "1"), ("designation", board));
 
-            string Caption(string key)
+            var materials = MaterialCatalog.Resolve(data, prefs, options);
+            foreach (var group in materials.GroupBy(item => (item.Id, item.Name)))
             {
-                string kind = data.GetValueOrDefault("_kind" + key, "Прочее");
-                string thickness = data.GetValueOrDefault("_size" + key, "");
-                return Templates.Material(prefs, kind, data[key], thickness);
-            }
-
-            var keys = data.Keys.Where(k => Regex.IsMatch(k, @"^layer\d+$"));
-            foreach (var layer in keys.GroupBy(Caption))
-            {
-                if (layer.Key != "")
-                    Add(1, layer.First(), ("section", "7"), ("name", layer.Key), ("quantity", layer.Count().ToString()));
+                Add(1, group.First().Key, ("section", "7"), ("name", group.Key.Name),
+                    ("quantity", group.Count().ToString()));
             }
             var sorted = parts.Elements().Where(e => profile.B("includeDnp") || !e.B("dnp")).OrderBy(e => Regex.Replace(e.A("id"), @"\d+", n => n.Value.PadLeft(8, '0')));
             string prev = null;

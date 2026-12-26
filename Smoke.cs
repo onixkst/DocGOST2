@@ -22,8 +22,75 @@ partial class Editor
         }
     }
 
+    static void Press(Window window, string label)
+    {
+        var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Content?.ToString() == label);
+        button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+    }
+
+    async Task SmokeCatalog(string path)
+    {
+        var catalog = Pref.Child("MaterialCatalog");
+        catalog.RemoveNodes();
+        catalog.Add(new MaterialEntry("foil", "Фольга", 0.035m, "Фольга медная 35 мкм", "ТУ (пример)").Xml());
+        catalog.Add(new MaterialEntry("prepreg", "Препрег", 0.2m, "Препрег 1080", "ТУ (пример)").Xml());
+        var task = Preferences();
+        await Task.Delay(350);
+        var dialog = OwnedWindows.Single();
+        dialog.GetVisualDescendants().OfType<TabControl>().Single().SelectedIndex = 5;
+        await Task.Delay(200);
+        Press(dialog, "+ Материал");
+        await Task.Delay(300);
+        var card = dialog.OwnedWindows.Single();
+        var edits = card.GetVisualDescendants().OfType<TextBox>().Where(t => t.Tag is string).ToDictionary(t => (string)t.Tag);
+        edits["thickness"].Text = "0,8";
+        edits["materialName"].Text = "Стеклотекстолит FR4 0,8 мм";
+        edits["standard"].Text = "ТУ (пример)";
+        await Task.Delay(150);
+        Capture(card, "material-card.png");
+        Press(card, "Применить");
+        await Task.Delay(350);
+        Capture(dialog, "catalog.png");
+        Press(dialog, "Сохранить");
+        await task;
+        var prefs = XElement.Load(w.PreferencesFile);
+        var entries = MaterialCatalog.Read(prefs);
+        if (entries.Count != 3 || !entries.Any(e => e.Mm == 0.8m))
+            throw new Exception("Catalog persistence");
+
+        var source = Import.Scan(path);
+        var options = new XElement("ImportOptions", new XAttribute("project", Path.GetFileName(path)));
+        var selection = ChooseMaterials(source, prefs, options);
+        await Task.Delay(350);
+        var picker = OwnedWindows.Single();
+        var choices = picker.GetVisualDescendants().OfType<ComboBox>().ToList();
+        Capture(picker, "material-import.png");
+        choices[1].SelectedIndex = 2;
+        await Task.Delay(100);
+        Press(picker, "Далее");
+        if (!await selection || options.Element("Layer") == null)
+            throw new Exception("Manual catalog choice");
+        var project = Import.Build(source, new XElement("Profile"), prefs, null, options).First();
+        if (!project.Doc(1).Elements("Row").Any(r => r.A("name") == "Стеклотекстолит FR4 0,8 мм ТУ (пример)"))
+            throw new Exception("Material name in board specification");
+        P.Child("ImportOptions").ReplaceWith(new XElement(options));
+        var repeat = ChooseMaterials(source, prefs, new XElement("ImportOptions", options.Attributes()));
+        await Task.Delay(300);
+        var again = OwnedWindows.Single();
+        if (again.GetVisualDescendants().OfType<ComboBox>().ElementAt(1).SelectedIndex != 2)
+            throw new Exception("Manual catalog choice not restored");
+        again.Close(false);
+        await repeat;
+        w.Saved = P.ToString(SaveOptions.DisableFormatting);
+    }
+
     async Task RunSmoke(string file)
     {
+        if (file.StartsWith("catalog:"))
+        {
+            await SmokeCatalog(file[8..]);
+            return;
+        }
         if (file == "settings")
         {
             var task = Preferences();

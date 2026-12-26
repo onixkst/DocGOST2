@@ -148,7 +148,7 @@ partial class Editor : Window
         await Dialog("Операция остановлена", Stack(Label(code + "    " + e.Message, 16), new Expander { Header = "Подробности", Content = new SelectableTextBlock { Text = e.ToString(), MaxWidth = 600, TextWrapping = TextWrapping.Wrap } }), "Закрыть", 650, 370, false);
     }
 
-    async Task<bool> Dialog(string title, Control content, string ok = "Применить", int width = 650, int height = 640, bool cancel = true)
+    async Task<bool> Dialog(string title, Control content, string ok = "Применить", int width = 650, int height = 640, bool cancel = true, Func<bool> validate = null)
     {
         var dlg = new Window
         {
@@ -169,7 +169,11 @@ partial class Editor : Window
             LastChildFill = true
         };
         DockTo(root, new TextBlock { Text = title, FontSize = 21, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 16) }, Dock.Top);
-        var actions = Row(Button(ok, () => dlg.Close(true), true));
+        var actions = Row(Button(ok, () =>
+        {
+            if (validate == null || validate())
+                dlg.Close(true);
+        }, true));
         actions.HorizontalAlignment = H.Right;
         actions.Margin = new Thickness(0, 14, 0, 0);
         if (cancel)

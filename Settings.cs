@@ -413,7 +413,9 @@ partial class Editor
             use, Label(w.PreferencesFile, 13), new Separator(), Label("Импорт САПР", 17),
             Async("Профили импорта", Profiles));
 
-        var materials = Stack(Label("Наименования материалов печатной платы", 17),
+        var catalog = MaterialCatalog.Read(Pref);
+        var materials = Stack(CatalogEditor(catalog), new Separator(),
+            Label("Если материал не подобран", 17),
             Label("Доступны {материал} и {толщина}. Толщина включает единицу измерения.", 13));
         var patterns = new Dictionary<string, TextBox>();
         foreach (var (kind, pattern) in Templates.Materials)
@@ -477,6 +479,7 @@ partial class Editor
             foreach (var (key, input) in captions)
                 Pref.Child("Captions").SetAttributeValue(key, string.IsNullOrWhiteSpace(input.Text) ? null : input.Text.Trim());
             Pref.Child("Templates").ReplaceNodes(lists.Values);
+            Pref.Child("MaterialCatalog").ReplaceNodes(catalog.Select(item => item.Xml()));
             foreach (var (kind, input) in patterns)
                 Pref.Child("Materials").SetAttributeValue(kind, input.Text.Trim());
             Pref.SetAttributeValue("interval", minutes);

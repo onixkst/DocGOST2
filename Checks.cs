@@ -1,5 +1,39 @@
 static class Checks
 {
+    static void TestCatalog(XElement prefs, Import.Source source, XElement options, string altium, Action<bool, string> check)
+    {
+        var local = new XElement(prefs);
+        var choices = new XElement(options);
+        var core = new MaterialEntry("a", "Ядро", 0.8m, "Пробное ядро", "ТУ тест");
+        var foil = new MaterialEntry("b", "Фольга", 0.035m, "Медь", "ГОСТ тест");
+        var other = core with { Id = "c", Name = "Второе ядро" };
+        var catalog = local.Child("MaterialCatalog");
+        catalog.Add(core.Xml(), foil.Xml(), (core with { Id = "d", Kind = "Препрег" }).Xml());
+        check(MaterialCatalog.Millimeters("35 мкм") == 0.035m && MaterialCatalog.Millimeters("0,8 мм") == 0.8m &&
+            MaterialCatalog.Millimeters("31.496mil") == 0.8m && MaterialCatalog.Millimeters("не задано") == 0, "Catalog units");
+        var profile = new XElement("Profile");
+        XElement Pcb() => Import.Build(source, profile, local, null, choices).First().Doc(1);
+        var auto = Pcb();
+        check(auto.Elements().Any(r => r.A("name") == core.Caption) &&
+            auto.Elements().Any(r => r.A("name") == foil.Caption), "Catalog auto and standards");
+        catalog.Add(other.Xml());
+        check(!Pcb().Elements().Any(r => r.A("name") == core.Caption), "No arbitrary duplicate selection");
+        var layer = MaterialCatalog.Layers(source.Variables).Single(l => l.Kind == "Ядро");
+        layer.Remember(choices, "c");
+        check(Pcb().Elements().Any(r => r.A("name") == other.Caption), "Manual selection");
+        check((layer with { Thickness = "800 мкм" }).Selection(choices) == "c", "Remember equivalent thickness");
+        check((layer with { Thickness = "0.9 мм" }).Selection(choices) == "", "Invalidate changed layer");
+        var copper = MaterialCatalog.Layers(source.Variables).Single(l => l.Kind == "Фольга");
+        copper.Remember(choices, "template");
+        check(!Pcb().Elements().Any(r => r.A("name") == foil.Caption), "Explicit fallback");
+        choices.Add(new XElement("AdditionalMaterial", new XAttribute("id", "c")));
+        check(Pcb().Elements().Single(r => r.A("name") == other.Caption).N("quantity") == 2, "Additional materials");
+        File.AppendAllText(Path.ChangeExtension(altium, ".PcbDoc"), "|V9_STACK_LAYER1_DIELHEIGHT=31.496mil|V9_STACK_LAYER2_COPTHICK=35um|");
+        catalog.Elements().Single(e => e.A("id") == "c").Remove();
+        var board = Import.Load(altium, profile, local).First().Doc(1);
+        check(board.Elements().Any(r => r.A("name") == core.Caption) && board.Elements().Any(r => r.A("name") == foil.Caption), "Altium mil and um");
+    }
+
     static void Check22(string folder, XElement prefs, string altium, XElement options, Action<bool, string> check)
     {
         string basePath = Path.Combine(folder, "stack-test");
@@ -37,6 +71,7 @@ static class Checks
         check(ad.Doc(0).Elements().Single(r => r.A("origin") == "pcb").N("section") == 3, "Altium multilayer assembly");
         check(ad.Doc(1).Elements().Any(r => r.A("name") == "Основа FR4"), "Altium material template");
 
+        TestCatalog(templates, source, options, altium, check);
         var test = New();
         foreach (int i in new[] { 0, 1, 2 })
         {

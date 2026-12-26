@@ -247,7 +247,7 @@ partial class Editor
             }
         }
         var options = await ChooseImportOptions(source, profile);
-        if (options == null)
+        if (options == null || !await ChooseMaterials(source, prefs, options))
         {
             status.Text = "Импорт отменён";
             return;
